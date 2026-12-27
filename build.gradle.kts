@@ -80,6 +80,8 @@ tasks.named("copyNonXmlValueResourcesForMain").configure {
 
 tasks.withType<Test>().configureEach {
     maxHeapSize = "1g"
+    inputs.dir("artwork").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(".idea/icon.svg").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 tasks.register<JavaExec>("prepareScreenshots") {
