@@ -15,6 +15,7 @@
  */
 package com.thomaskuenneth.monicopy.copy
 
+import com.thomaskuenneth.monicopy.Pausable
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -27,15 +28,19 @@ class SymbolicLinkPreserver {
         links: List<File>,
         fromRoot: File,
         toRoot: File,
+        run: Pausable,
         onError: (source: File, message: String) -> Unit,
     ) {
+        val folders = BackupFolders(toRoot)
         for (link in links) {
+            run.checkForPause()
             val destination = File(toRoot, relativePathUnder(fromRoot, link))
             try {
                 if (!Files.isSymbolicLink(link.toPath())) {
                     onError(link, "not a symbolic link")
                     continue
                 }
+                folders.prepareFor(destination)
                 destination.parentFile?.mkdirs()
                 Files.copy(
                     link.toPath(),

@@ -24,6 +24,7 @@ import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.could_not_copy
 import com.thomaskuenneth.monicopy.generated.resources.could_not_delete
 import com.thomaskuenneth.monicopy.generated.resources.could_not_set_last_modified
+import com.thomaskuenneth.monicopy.generated.resources.folder_not_readable
 import com.thomaskuenneth.monicopy.generated.resources.interruption_while_joining_threads
 import com.thomaskuenneth.monicopy.generated.resources.not_a_directory
 import com.thomaskuenneth.monicopy.generated.resources.source_missing_or_empty
@@ -39,7 +40,7 @@ import java.nio.file.Path
 @Single
 class DefaultCopyEngine : CopyEngine {
 
-    private val copier = FileCopier()
+    internal var copier = FileCopier()
     private val mdFrom = MD5()
     private val sbFrom = StringBuilder()
     private val mdTo = MD5()
@@ -93,7 +94,6 @@ class DefaultCopyEngine : CopyEngine {
         onCopyDecision: (copied: Boolean) -> Unit,
         preserveSymbolicLinks: Boolean,
     ) {
-        val offset = from.absolutePath.length + 1
         val store = fileStoreFactory(run)
         val files = store.fill(from, ignores)
         rememberSymbolicLinksFrom(store)
@@ -103,34 +103,18 @@ class DefaultCopyEngine : CopyEngine {
             maybePreserveSymbolicLinks(preserveSymbolicLinks, from, to, run)
             return
         }
+        for (directory in store.unreadableDirectories) {
+            reportCouldNotCopy(run, directory.absolutePath, blockingGetString(Res.string.folder_not_readable))
+        }
         val numberOfFiles = store.numberOfFiles
-        val subfolderCount = store.numberOfDirectories - 1
+        val subfolderCount = (store.numberOfDirectories - 1).coerceAtLeast(0)
         onCounts(numberOfFiles, subfolderCount)
+        val folders = BackupFolders(to)
         var numberOfProcessedFiles = 0L
         var lastReported = reportInitialProgress(numberOfFiles, onProgress)
         for (fileToCopy in files) {
             run.checkForPause()
-            val destination = File(to, fileToCopy.absolutePath.substring(offset))
-            if (mustBeCopied(fileToCopy, destination, run)) {
-                onCopyDecision(true)
-                try {
-                    val readFromBuffer = mdFrom.canReadFromBuffer()
-                    val ok = if (readFromBuffer) {
-                        copier.copy(mdFrom.buffer, mdFrom.lengthOfFile, destination)
-                    } else {
-                        copier.copy(fileToCopy, destination)
-                    }
-                    if (!ok) {
-                        reportCouldNotCopy(run, fileToCopy.absolutePath, "length mismatch after copy")
-                    } else {
-                        destination.setLastModified(fileToCopy.lastModified())
-                    }
-                } catch (e: IOException) {
-                    reportCouldNotCopy(run, fileToCopy.absolutePath, e.localizedMessage)
-                }
-            } else {
-                onCopyDecision(false)
-            }
+            copyFile(fileToCopy, File(to, relativePathUnder(from, fileToCopy)), folders, run, onCopyDecision)
             lastReported = reportSteppedProgress(
                 processed = ++numberOfProcessedFiles,
                 total = numberOfFiles,
@@ -141,6 +125,46 @@ class DefaultCopyEngine : CopyEngine {
         maybePreserveSymbolicLinks(preserveSymbolicLinks, from, to, run)
     }
 
+    private fun copyFile(
+        source: File,
+        destination: File,
+        folders: BackupFolders,
+        run: CopyRun,
+        onCopyDecision: (copied: Boolean) -> Unit,
+    ) {
+        try {
+            folders.prepareFor(destination)
+            deleteIfLink(destination)
+            val mustBeCopied = mustBeCopied(source, destination, run)
+            onCopyDecision(mustBeCopied)
+            if (!mustBeCopied) return
+            val ok = if (mdFrom.canReadFromBuffer()) {
+                copier.copy(mdFrom.buffer, mdFrom.lengthOfFile, destination)
+            } else {
+                copier.copy(source, destination)
+            }
+            if (ok) {
+                copyLastModified(source, destination, run)
+            } else {
+                reportCouldNotCopy(run, source.absolutePath, "length mismatch after copy")
+            }
+        } catch (e: IOException) {
+            reportCouldNotCopy(run, source.absolutePath, e.localizedMessage)
+        }
+    }
+
+    private fun copyLastModified(source: File, destination: File, run: CopyRun) {
+        try {
+            Files.setLastModifiedTime(destination.toPath(), Files.getLastModifiedTime(source.toPath()))
+        } catch (e: IOException) {
+            run.report(
+                CopySessionReason.CouldNotSetLastModified,
+                blockingGetString(Res.string.could_not_set_last_modified, destination.absolutePath),
+                e,
+            )
+        }
+    }
+
     private fun maybePreserveSymbolicLinks(
         preserveSymbolicLinks: Boolean,
         from: File,
@@ -148,7 +172,7 @@ class DefaultCopyEngine : CopyEngine {
         run: CopyRun,
     ) {
         if (!preserveSymbolicLinks) return
-        symbolicLinkPreserver.preserve(symbolicLinks, from, to) { source, detail ->
+        symbolicLinkPreserver.preserve(symbolicLinks, from, to, run) { source, detail ->
             reportCouldNotCopy(run, source.absolutePath, detail)
         }
     }
@@ -173,7 +197,10 @@ class DefaultCopyEngine : CopyEngine {
             return
         }
         val numberOfFiles = store.numberOfFiles
-        val folders = collectFolders(destDir)
+        for (directory in store.unreadableDirectories) {
+            reportCouldNotDelete(run, directory.absolutePath, blockingGetString(Res.string.folder_not_readable))
+        }
+        val folders = collectFolders(destDir, ignores)
         val total = numberOfFiles + folders.size.toLong()
         var processed = 0L
         var lastReported = reportInitialProgress(total, onProgress)
@@ -250,18 +277,20 @@ class DefaultCopyEngine : CopyEngine {
         try {
             Files.delete(path.toPath())
         } catch (e: IOException) {
-            val message = blockingGetString(
-                Res.string.could_not_delete,
-                path.absolutePath,
-                e.localizedMessage,
-            )
-            run.report(CopySessionReason.CouldNotDelete, message)
+            reportCouldNotDelete(run, path.absolutePath, e.localizedMessage)
         }
     }
 
-    private fun collectFolders(base: File): List<File> {
+    private fun reportCouldNotDelete(run: CopyRun, path: String, detail: String?) {
+        run.report(
+            CopySessionReason.CouldNotDelete,
+            blockingGetString(Res.string.could_not_delete, path, detail.orEmpty()),
+        )
+    }
+
+    private fun collectFolders(base: File, ignores: List<String>): List<File> {
         val folderMap = FolderMap()
-        folderMap.fill(base)
+        folderMap.fill(base, ignores)
         val folders = ArrayList<File>()
         val iterator = folderMap.iterator
         while (iterator.hasNext()) {
@@ -339,21 +368,8 @@ class DefaultCopyEngine : CopyEngine {
             )
             return true
         }
-        val copy = sbFrom.toString() != sbTo.toString()
-        if (!copy) {
-            try {
-                destination.setLastModified(fileToCopy.lastModified())
-            } catch (e: IllegalArgumentException) {
-                run.report(
-                    CopySessionReason.CouldNotSetLastModified,
-                    blockingGetString(
-                        Res.string.could_not_set_last_modified,
-                        destination.absolutePath,
-                    ),
-                    e,
-                )
-            }
-        }
+        val copy = sbFrom.isEmpty() || sbFrom.toString() != sbTo.toString()
+        if (!copy) copyLastModified(fileToCopy, destination, run)
         return copy
     }
 }

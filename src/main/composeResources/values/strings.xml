@@ -9,6 +9,7 @@
     <string name="finish">Finish</string>
     <string name="could_not_copy">Could not copy %1$s: %2$s</string>
     <string name="could_not_delete">Could not delete %1$s (%2$s)</string>
+    <string name="folder_not_readable">the folder cannot be read</string>
     <string name="not_a_directory">%1$s is not a directory</string>
     <string name="source_missing_or_empty">Stopped deleting orphaned files because the source folder %1$s is missing or empty</string>
     <string name="interruption_while_waiting_to_resume">Interrupted while waiting to resume</string>

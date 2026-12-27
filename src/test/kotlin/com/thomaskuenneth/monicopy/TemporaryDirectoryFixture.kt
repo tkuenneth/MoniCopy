@@ -40,7 +40,7 @@ fun <T : Any> TestSuiteScope.temporaryDirectoryBasedFixture(
     create: (Path) -> T,
     directoryOf: (T) -> Path,
 ): TestFixture<T> {
-    val root = Path("build/tmp").also { Files.createDirectories(it) }
+    val root = Path("build/tmp").toAbsolutePath().also { Files.createDirectories(it) }
     return testFixture {
         create(Files.createTempDirectory(root, prefix))
     } closeWith { testsSucceeded ->

@@ -17,6 +17,8 @@
 
 package com.thomaskuenneth.monicopy.copy
 
+import com.thomaskuenneth.monicopy.FileCopier
+import com.thomaskuenneth.monicopy.FileStore
 import com.thomaskuenneth.monicopy.TestIoSizes
 import com.thomaskuenneth.monicopy.awaitThreadState
 import com.thomaskuenneth.monicopy.generated.resources.Res
@@ -28,20 +30,28 @@ import de.infix.testBalloon.framework.core.testSuite
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.DirectoryStream
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
+import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
 import kotlin.random.Random
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -51,6 +61,8 @@ import org.jetbrains.compose.resources.getString
 
 private const val ORPHANS_BEFORE_UNPLUGGING = 20
 private const val TIMEOUT_SECONDS = 30L
+private const val PRECIOUS = "precious"
+private const val NEW = "new content"
 
 val CopyEngineTests by testSuite(
     compartment = { TestCompartment.Sequential },
@@ -593,6 +605,29 @@ val CopyEngineTests by testSuite(
             assertFalse(ws.dest.resolve("a.bin").exists())
         }
 
+        test("cancel after the scan preserves no symbolic links") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            Files.createSymbolicLink(ws.source.resolve("linked"), Path.of("anywhere"))
+
+            ws.copy(onProgress = { ws.run.cancel() })
+
+            assertFalse(Files.exists(ws.dest.resolve("linked"), LinkOption.NOFOLLOW_LINKS))
+        }
+
+        test("an ignored source has no files and no folders") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("a.txt").writeText(NEW)
+            val counts = mutableListOf<Pair<Long, Long>>()
+
+            ws.copy(
+                ignores = listOf(ws.source.toFile().absolutePath),
+                onCounts = { files, folders -> counts += files to folders },
+            )
+
+            assertEquals(listOf(0L to 0L), counts)
+            assertFalse(ws.dest.resolve("a.txt").exists())
+        }
+
         val orphans = mapOf<String, (Path) -> Unit>(
             "file" to { it.writeBytes(byteArrayOf(9)) },
             "folder" to { it.createDirectories() },
@@ -643,6 +678,268 @@ val CopyEngineTests by testSuite(
 
             val message = getString(Res.string.not_a_directory, folder.toFile().absolutePath)
             assertEquals(listOf(CopySessionReason.NotADirectory to message), ws.issues)
+        }
+
+        test("a file in the backup that is a link is replaced, and its target stays as it is") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val target = directory.resolve("outside.txt").also { it.writeText(PRECIOUS) }
+            ws.source.resolve("a.txt").writeText(NEW)
+            Files.createSymbolicLink(ws.dest.resolve("a.txt"), target.toAbsolutePath())
+
+            ws.copy()
+
+            assertEquals(PRECIOUS, target.readText())
+            assertFalse(Files.isSymbolicLink(ws.dest.resolve("a.txt")))
+            assertEquals(NEW, ws.dest.resolve("a.txt").readText())
+        }
+
+        val folderContents = mapOf<String, (Path) -> Unit>(
+            "file" to { it.writeText(NEW) },
+            "link" to { Files.createSymbolicLink(it, Path.of(NEW)) },
+            "folder" to { it.createDirectories().resolve("a.txt").writeText(NEW) },
+        )
+        for ((kind, create) in folderContents) {
+            test("a link that became a folder with a $kind is replaced, and its target stays as it is") { directory ->
+                val ws = CopyEngineWorkspace(directory)
+                val target = directory.resolve("outside").createDirectories()
+                target.resolve("entry").writeText(PRECIOUS)
+                val link = Files.createSymbolicLink(ws.source.resolve("photos"), target.toAbsolutePath())
+                ws.copy()
+                assertTrue(Files.isSymbolicLink(ws.dest.resolve("photos")))
+                Files.delete(link)
+                ws.source.resolve("photos").createDirectories().resolve("entry").also(create)
+
+                ws.copy()
+
+                assertFalse(Files.isSymbolicLink(target.resolve("entry")))
+                assertEquals(PRECIOUS, target.resolve("entry").readText())
+                assertFalse(Files.isSymbolicLink(ws.dest.resolve("photos")))
+                assertTrue(Files.exists(ws.dest.resolve("photos").resolve("entry"), LinkOption.NOFOLLOW_LINKS))
+            }
+        }
+
+        test("a destination that is a link stays a link and receives the copy") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("a.txt").writeText(NEW)
+            Files.createSymbolicLink(ws.source.resolve("linked"), Path.of("anywhere"))
+            val link = Files.createSymbolicLink(directory.resolve("link"), ws.dest)
+
+            ws.engine.copy(ws.source.toString(), link.toString(), emptyList(), ws.run, {}, { _, _ -> }, {}, true)
+
+            assertTrue(Files.isSymbolicLink(link))
+            assertEquals(NEW, ws.dest.resolve("a.txt").readText())
+            assertTrue(Files.isSymbolicLink(ws.dest.resolve("linked")))
+        }
+
+        test("a preserved link whose target is gone is not an orphan") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            Files.createSymbolicLink(ws.source.resolve("linked"), directory.resolve("gone"))
+
+            ws.copy()
+            ws.deleteOrphans()
+
+            assertTrue(Files.isSymbolicLink(ws.dest.resolve("linked")))
+        }
+
+        test("empty folders behind a link that is kept are not deleted") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val empty = directory.resolve("outside").resolve("empty").createDirectories()
+            listOf(ws.source, ws.dest).forEach { Files.createSymbolicLink(it.resolve("linked"), empty.parent) }
+
+            ws.deleteOrphans()
+
+            assertTrue(empty.exists())
+        }
+
+        test("a time that cannot be taken over is reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val source = ws.source.resolve("a.txt").also { it.writeText("new") }
+            val copy = ws.dest.resolve("a.txt").also { it.writeText("old") }
+            copy.toFile().setLastModified(source.toFile().lastModified() - 60_000)
+
+            ws.copy(onCopyDecision = { Files.delete(source) })
+
+            assertEquals("new", copy.readText())
+            assertEquals(listOf(CopySessionReason.CouldNotSetLastModified), ws.issues.map { it.first })
+        }
+
+        test("a copy that is shorter than its source is reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("a.txt").writeText(NEW)
+            ws.engine.copier = object : FileCopier() {
+                override fun copy(from: File, to: File): Boolean = false
+            }
+
+            ws.copy()
+
+            assertEquals(listOf(CopySessionReason.CouldNotCopy), ws.issues.map { it.first })
+        }
+
+        test("a link that cannot be replaced keeps its target as it is and is reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val target = directory.resolve("outside").createDirectories()
+            val names = listOf("a.txt", "b.txt")
+            val folder = ws.source.resolve("photos").createDirectories()
+            names.forEach { folder.resolve(it).writeText(NEW) }
+            Files.createSymbolicLink(ws.dest.resolve("photos"), target.toAbsolutePath())
+            assertTrue(ws.dest.toFile().setWritable(false))
+
+            try {
+                ws.copy()
+            } finally {
+                ws.dest.toFile().setWritable(true)
+            }
+
+            assertEquals(emptyList(), target.toFile().list()?.toList())
+            assertEquals(List(names.size) { CopySessionReason.CouldNotCopy }, ws.issues.map { it.first })
+        }
+
+        for (preserveSymbolicLinks in listOf(true, false)) {
+            test("a source that is a link is copied, preserving links: $preserveSymbolicLinks") { directory ->
+                val ws = CopyEngineWorkspace(directory)
+                ws.source.resolve("folder").createDirectories().resolve("a.txt").writeText(NEW)
+                val link = Files.createSymbolicLink(directory.resolve("link"), ws.source.toAbsolutePath())
+                val counts = mutableListOf<Pair<Long, Long>>()
+
+                ws.engine.copy(
+                    link.toString(), ws.dest.toString(), emptyList(), ws.run, {},
+                    { files, folders -> counts += files to folders }, {}, preserveSymbolicLinks,
+                )
+
+                assertFalse(Files.isSymbolicLink(ws.dest))
+                assertEquals(NEW, ws.dest.resolve("folder").resolve("a.txt").readText())
+                assertEquals(listOf(1L to 1L), counts)
+            }
+        }
+
+        test("orphans are deleted when the destination is a link") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("keep.txt").writeText(NEW)
+            val orphan = ws.dest.resolve("folder").createDirectories().resolve("orphan.txt").also { it.writeText(NEW) }
+            val link = Files.createSymbolicLink(directory.resolve("link"), ws.dest.toAbsolutePath())
+
+            ws.engine.deleteOrphans(ws.source.toString(), link.toString(), emptyList(), ws.run) {}
+
+            assertFalse(orphan.exists())
+            assertFalse(orphan.parent.exists())
+            assertTrue(Files.isSymbolicLink(link))
+        }
+
+        test("a file older than 1970 is copied with its time, and the run goes on") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val old = FileTime.from(Instant.EPOCH.minus(Duration.ofDays(1)))
+            ws.source.resolve("old.txt").also { it.writeText(NEW) }.setLastModifiedTime(old)
+            ws.source.resolve("other.txt").writeText(NEW)
+
+            ws.copy()
+
+            assertEquals(old, ws.dest.resolve("old.txt").getLastModifiedTime())
+            assertTrue(ws.dest.resolve("other.txt").exists())
+        }
+
+        test("the time of an identical file older than 1970 is taken over") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val old = FileTime.from(Instant.EPOCH.minus(Duration.ofDays(1)))
+            ws.source.resolve("old.txt").also { it.writeText(NEW) }.setLastModifiedTime(old)
+            ws.dest.resolve("old.txt").writeText(NEW)
+
+            ws.copy()
+
+            assertEquals(old, ws.dest.resolve("old.txt").getLastModifiedTime())
+            assertEquals(emptyList(), ws.issues)
+        }
+
+        test("a source file and its copy that both cannot be read are reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val source = ws.source.resolve("a.txt").also { it.writeText("new") }.toFile()
+            val copy = ws.dest.resolve("a.txt").also { it.writeText("old") }.toFile()
+            copy.setLastModified(source.lastModified() - 60_000)
+            assertTrue(source.setReadable(false) && copy.setReadable(false))
+
+            try {
+                ws.copy()
+            } finally {
+                source.setReadable(true)
+                copy.setReadable(true)
+            }
+
+            assertEquals(listOf(CopySessionReason.CouldNotCopy), ws.issues.map { it.first })
+            assertEquals("old", copy.readText())
+        }
+
+        test("folders that cannot be read are reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("a.txt").writeText(NEW)
+            val folders = listOf(ws.source, ws.dest).map { it.resolve("closed").createDirectories().toFile() }
+            folders.forEach { assertTrue(it.setReadable(false)) }
+
+            try {
+                ws.copy()
+                ws.deleteOrphans()
+            } finally {
+                folders.forEach { it.setReadable(true) }
+            }
+
+            assertEquals(
+                listOf(CopySessionReason.CouldNotCopy, CopySessionReason.CouldNotDelete),
+                ws.issues.map { it.first },
+            )
+            ws.issues.zip(folders).forEach { (issue, folder) ->
+                assertTrue(issue.second.contains(folder.absolutePath))
+            }
+        }
+
+        test("files directly in the root of a drive keep their whole names") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val file = ws.source.resolve("a.txt").also { it.writeText(NEW) }.toFile().absoluteFile
+            ws.engine.fileStoreFactory = { run ->
+                object : FileStore(run) {
+                    override fun fill(root: File?, ignores: List<String>?): MutableList<File> = mutableListOf(file)
+                }
+            }
+
+            ws.engine.copy(
+                file.toPath().root.toString(), ws.dest.toString(), emptyList(), ws.run, {}, { _, _ -> }, {}, false,
+            )
+
+            val relative = file.toPath().root.relativize(file.toPath())
+            assertEquals(NEW, ws.dest.resolve(relative.toString()).readText())
+        }
+
+        test("empty folders inside an ignored directory of the backup are kept") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("keep.txt").writeText(NEW)
+            val ignored = ws.dest.resolve("ignored")
+            val empty = ignored.resolve("empty").createDirectories()
+
+            ws.deleteOrphans(ignores = listOf(ignored.toFile().absolutePath))
+
+            assertTrue(empty.exists())
+        }
+
+        test("a full folder in the place of a preserved link is kept and reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            Files.createSymbolicLink(ws.source.resolve("linked"), directory.toAbsolutePath())
+            val file = ws.dest.resolve("linked").createDirectories().resolve("a.txt").also { it.writeText(PRECIOUS) }
+
+            ws.copy()
+
+            assertEquals(PRECIOUS, file.readText())
+            assertEquals(listOf(CopySessionReason.CouldNotCopy), ws.issues.map { it.first })
+        }
+
+        test("a file and a folder that changed places are kept and reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("was-folder").writeText(NEW)
+            ws.source.resolve("was-file").createDirectories().resolve("a.txt").writeText(NEW)
+            ws.dest.resolve("was-folder").createDirectories()
+            ws.dest.resolve("was-file").writeText(PRECIOUS)
+
+            ws.copy()
+
+            assertTrue(Files.isDirectory(ws.dest.resolve("was-folder")))
+            assertEquals(PRECIOUS, ws.dest.resolve("was-file").readText())
+            assertEquals(List(2) { CopySessionReason.CouldNotCopy }, ws.issues.map { it.first })
         }
 
         test("mustBeCopied skips when size and modification time match") { directory ->

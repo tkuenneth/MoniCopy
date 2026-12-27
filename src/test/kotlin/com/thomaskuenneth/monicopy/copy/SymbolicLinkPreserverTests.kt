@@ -42,6 +42,7 @@ val SymbolicLinkPreserverTests by testSuite {
                 links = listOf(link.toFile()),
                 fromRoot = from.toFile(),
                 toRoot = to.toFile(),
+                run = {},
                 onError = { _, _ -> error("unexpected error") },
             )
 
@@ -62,6 +63,7 @@ val SymbolicLinkPreserverTests by testSuite {
                 links = listOf(link.toFile()),
                 fromRoot = from.toFile(),
                 toRoot = to.toFile(),
+                run = {},
                 onError = { source, message -> errors += source.absolutePath to message },
             )
 
@@ -82,6 +84,7 @@ val SymbolicLinkPreserverTests by testSuite {
                 links = listOf(link.toFile()),
                 fromRoot = from.toFile(),
                 toRoot = to.toFile(),
+                run = {},
                 onError = { _, _ -> error("unexpected error") },
             )
 
@@ -101,6 +104,7 @@ val SymbolicLinkPreserverTests by testSuite {
                 links = listOf(link.toFile()),
                 fromRoot = from.toFile(),
                 toRoot = to.toFile(),
+                run = {},
                 onError = { _, _ -> error("unexpected error") },
             )
 
@@ -117,6 +121,7 @@ val SymbolicLinkPreserverTests by testSuite {
                 links = listOf(regular.toFile()),
                 fromRoot = from.toFile(),
                 toRoot = to.toFile(),
+                run = {},
                 onError = { source, _ -> errors += source.name },
             )
 
@@ -134,6 +139,7 @@ val SymbolicLinkPreserverTests by testSuite {
                 links = listOf(link.toFile()),
                 fromRoot = from.toFile(),
                 toRoot = to.toFile(),
+                run = {},
                 onError = { _, _ -> error("unexpected error") },
             )
 

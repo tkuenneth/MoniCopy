@@ -37,7 +37,7 @@ val FolderMapTests by testSuite {
             Files.createSymbolicLink(root.resolve("linked"), outside)
 
             val map = FolderMap()
-            map.fill(root.toFile())
+            map.fill(root.toFile(), emptyList())
             val folders = map.iterator.asSequence().map { it.toPath().toAbsolutePath().normalize() }.toSet()
 
             assertEquals(
@@ -59,7 +59,7 @@ val FolderMapTests by testSuite {
             val leaf = mid.resolve("leaf").also { it.createDirectories() }
 
             val map = FolderMap()
-            map.fill(root.toFile())
+            map.fill(root.toFile(), emptyList())
             val folders = map.iterator.asSequence().map { it.toPath().toAbsolutePath().normalize() }.toList()
 
             assertEquals(
@@ -79,8 +79,8 @@ val FolderMapTests by testSuite {
             second.resolve("b").createDirectories()
 
             val map = FolderMap()
-            map.fill(first.toFile())
-            map.fill(second.toFile())
+            map.fill(first.toFile(), emptyList())
+            map.fill(second.toFile(), emptyList())
             val folders = map.iterator.asSequence().map { it.toPath().toAbsolutePath().normalize() }.toSet()
 
             assertEquals(
@@ -97,7 +97,7 @@ val FolderMapTests by testSuite {
             root.resolve("file.txt").writeBytes(byteArrayOf(1))
 
             val map = FolderMap()
-            map.fill(root.toFile())
+            map.fill(root.toFile(), emptyList())
             val folders = map.iterator.asSequence().map { it.toPath().toAbsolutePath().normalize() }.toSet()
 
             assertEquals(setOf(root.toAbsolutePath().normalize()), folders)

@@ -69,6 +69,7 @@ internal class ControllableCopyEngine : CopyEngine {
     var copyDecisions = emptyList<Boolean>()
     var issues = emptyList<Pair<CopySessionReason, String>>()
     var lastPreserveSymbolicLinks: Boolean? = null
+    val passedIgnores = CopyOnWriteArrayList<List<String>>()
     @Volatile
     var firstOnCounts: ((fileCount: Long, subfolderCount: Long) -> Unit)? = null
 
@@ -83,6 +84,7 @@ internal class ControllableCopyEngine : CopyEngine {
         preserveSymbolicLinks: Boolean,
     ) {
         runs += run
+        passedIgnores += ignores
         lastPreserveSymbolicLinks = preserveSymbolicLinks
         calls += "copy"
         copyStarts.release()
@@ -103,6 +105,7 @@ internal class ControllableCopyEngine : CopyEngine {
         onProgress: (Int) -> Unit,
     ) {
         runs += run
+        passedIgnores += ignores
         calls += "deleteOrphans"
         duringDelete()
         onProgress(100)

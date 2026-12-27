@@ -22,11 +22,6 @@ import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/**
- * This class implements a queue with the children to be copied.
- *
- * @author Thomas Kuenneth
- */
 public class FileStore {
     
     private static final Logger LOGGER = Logger.getGlobal();
@@ -35,6 +30,7 @@ public class FileStore {
     private final Pausable callback;
     private final List<File> files;
     private final List<File> symbolicLinks;
+    private final List<File> unreadableDirectories = new ArrayList<>();
     
     private long numberOfDirectories;
     
@@ -45,11 +41,6 @@ public class FileStore {
         numberOfDirectories = 0;
     }
 
-    /**
-     * Get the number of children.
-     *
-     * @return Get the number of children
-     */
     public long getNumberOfFiles() {
         return files.size();
     }
@@ -58,50 +49,60 @@ public class FileStore {
         return symbolicLinks;
     }
 
-    /**
-     * Get the number of directories. The base directory is included.
-     *
-     * @return number of directories
-     */
     public long getNumberOfDirectories() {
         return numberOfDirectories;
     }
     
-    public synchronized List<File> fill(File file, List<String> ignores) {
-        if (ignores == null) {
-            ignores = new ArrayList<>();
-        }
-        if (file == null) {
+    public List<File> getUnreadableDirectories() {
+        return unreadableDirectories;
+    }
+
+    public synchronized List<File> fill(File root, List<String> ignores) {
+        if (root == null) {
             LOGGER.log(Level.SEVERE, "called fill() with null file");
             return null;
         }
+        List<String> ignoredPaths = ignores == null ? List.of() : ignores;
+        checkForPause();
+        if (root.isDirectory()) {
+            addDirectory(root, ignoredPaths);
+        } else {
+            add(root, ignoredPaths);
+        }
+        return files;
+    }
+
+    private void add(File file, List<String> ignores) {
+        checkForPause();
+        if (Files.isSymbolicLink(file.toPath())) {
+            if (!ignores.contains(file.getAbsolutePath())) {
+                symbolicLinks.add(file);
+            }
+        } else if (file.isDirectory()) {
+            addDirectory(file, ignores);
+        } else if (file.isFile()) {
+            files.add(file);
+        }
+    }
+
+    private void addDirectory(File directory, List<String> ignores) {
+        if (ignores.contains(directory.getAbsolutePath())) {
+            return;
+        }
+        numberOfDirectories += 1;
+        File[] children = directory.listFiles();
+        if (children == null) {
+            unreadableDirectories.add(directory);
+            return;
+        }
+        for (File child : children) {
+            add(child, ignores);
+        }
+    }
+
+    private void checkForPause() {
         if (callback != null) {
             callback.checkForPause();
         }
-        if (!Files.isSymbolicLink(file.toPath())) {
-            if (file.isDirectory()) {
-                String absolutePath = file.getAbsolutePath();
-                if (!ignores.contains(absolutePath)) {
-                    numberOfDirectories += 1;
-                    File[] children = file.listFiles();
-                    if (children == null) {
-                        LOGGER.log(Level.SEVERE,
-                                String.format("listFiles(%s) returned null", absolutePath));
-                    } else {
-                        for (File child : children) {
-                            fill(child, ignores);
-                        }
-                    }
-                }
-            } else if (file.isFile()) {
-                files.add(file);
-            }
-        } else {
-            String absolutePath = file.getAbsolutePath();
-            if (!ignores.contains(absolutePath)) {
-                symbolicLinks.add(file);
-            }
-        }
-        return files;
     }
 }

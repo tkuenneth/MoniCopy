@@ -19,21 +19,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import com.thomaskuenneth.monicopy.InMemoryPreferences
 import com.thomaskuenneth.monicopy.NavigationState
 import com.thomaskuenneth.monicopy.copy.ControllableCopyEngine
 import com.thomaskuenneth.monicopy.copy.CopyEngine
-import com.thomaskuenneth.monicopy.copy.CopyState
-import com.thomaskuenneth.monicopy.copy.CopyUiState
+import com.thomaskuenneth.monicopy.copy.CopyRun
 import com.thomaskuenneth.monicopy.copy.CopyViewModel
 import com.thomaskuenneth.monicopy.copy.DefaultCopyEngine
 import com.thomaskuenneth.monicopy.copy.DefaultCopyRepository
@@ -56,8 +57,12 @@ import de.infix.testBalloon.framework.core.TestCompartment
 import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.jetbrains.compose.resources.getString
 
@@ -114,10 +119,34 @@ val CopyJourneyTests by testSuite(compartment = { TestCompartment.RealTime }) {
             }
         }
 
-        test("Pause and Cancel are offered while files are copied") { directory ->
-            copyJourneyTest(directory, state = CopyUiState(copyState = CopyState.COPYING)) {
-                button(labels.pause).assertIsEnabled()
-                button(labels.cancel).assertIsEnabled()
+        test("Pause stops a real copy halfway and Continue completes it") { directory ->
+            val engine = WaitingCopyEngine()
+            copyJourneyTest(directory, engine, Dispatchers.Default) {
+                startLongCopy(engine)
+
+                button(labels.pause).performClick()
+                engine.startSignal.countDown()
+
+                waitUntil(timeoutMillis = TIMEOUT_MILLIS) { copiedFiles() == 1 }
+                assertNothingMoreIsCopied()
+                button(labels.continueLabel).performClick()
+                waitUntilAtLeastOneExists(hasText(labels.finish), TIMEOUT_MILLIS)
+                assertEquals(source.list()?.sorted(), destination.list()?.sorted())
+            }
+        }
+
+        test("Cancel stops a real copy halfway and deletes nothing") { directory ->
+            val engine = WaitingCopyEngine()
+            copyJourneyTest(directory, engine, Dispatchers.Default) {
+                startLongCopy(engine)
+
+                button(labels.cancel).performClick()
+                engine.startSignal.countDown()
+
+                waitUntil(timeoutMillis = TIMEOUT_MILLIS) { copiedFiles() == 1 }
+                assertNothingMoreIsCopied()
+                button(labels.start).assertIsDisplayed()
+                assertTrue(orphan.exists())
             }
         }
     }
@@ -125,6 +154,43 @@ val CopyJourneyTests by testSuite(compartment = { TestCompartment.RealTime }) {
 
 private const val FILE = "file.txt"
 private const val ORPHAN = "orphan.txt"
+private const val MORE_FILES = 3
+private const val TIMEOUT_MILLIS = 30_000L
+private const val NO_PROGRESS_MILLIS = 1_000L
+
+private class WaitingCopyEngine(
+    private val engine: CopyEngine = DefaultCopyEngine(),
+) : CopyEngine by engine {
+    val startSignal = CountDownLatch(1)
+
+    @Volatile
+    var isWaiting = false
+        private set
+
+    override fun copy(
+        fromPath: String,
+        toPath: String,
+        ignores: List<String>,
+        run: CopyRun,
+        onProgress: (Int) -> Unit,
+        onCounts: (fileCount: Long, subfolderCount: Long) -> Unit,
+        onCopyDecision: (copied: Boolean) -> Unit,
+        preserveSymbolicLinks: Boolean,
+    ) = engine.copy(
+        fromPath,
+        toPath,
+        ignores,
+        run,
+        onProgress,
+        onCounts,
+        onCopyDecision = { copied ->
+            isWaiting = true
+            startSignal.await()
+            onCopyDecision(copied)
+        },
+        preserveSymbolicLinks,
+    )
+}
 
 private class CopyJourneyLabels(
     val start: String,
@@ -147,11 +213,29 @@ private class CopyJourneyScope(
     val destination: File,
     private val viewModel: CopyViewModel,
 ) : ComposeUiTest by composeUiTest {
+    val orphan = destination.resolve(ORPHAN)
+
     fun button(label: String) = onNodeWithText(label)
 
     fun chooseFolders() {
         onNodeWithContentDescription(labels.sourceFolder).performClick()
         onNodeWithContentDescription(labels.destinationFolder).performClick()
+    }
+
+    fun startLongCopy(engine: WaitingCopyEngine) {
+        repeat(MORE_FILES) { source.resolve("$it.txt").writeText("content") }
+        chooseFolders()
+        onNodeWithText(labels.deleteOrphans).performClick()
+        button(labels.start).performClick()
+        waitUntil(timeoutMillis = TIMEOUT_MILLIS) { engine.isWaiting }
+    }
+
+    fun copiedFiles(): Int = (destination.list().orEmpty().toSet() - ORPHAN).size
+
+    fun assertNothingMoreIsCopied() {
+        assertFailsWith<ComposeTimeoutException> {
+            waitUntil(timeoutMillis = NO_PROGRESS_MILLIS) { copiedFiles() > 1 }
+        }
     }
 
     fun startAndPause(engine: ControllableCopyEngine) {
@@ -165,7 +249,7 @@ private class CopyJourneyScope(
 private suspend fun copyJourneyTest(
     directory: Path,
     engine: CopyEngine = DefaultCopyEngine(),
-    state: CopyUiState? = null,
+    dispatcher: CoroutineDispatcher? = null,
     block: CopyJourneyScope.() -> Unit,
 ) {
     val labels = CopyJourneyLabels(
@@ -184,18 +268,18 @@ private suspend fun copyJourneyTest(
     val source = File(directory.createSubdirectory("source")).apply { resolve(FILE).writeText("content") }
     val destination = File(directory.createSubdirectory("dest")).apply { resolve(ORPHAN).writeText("old") }
     runComposeUiTest {
-        val dispatcher = StandardTestDispatcher(mainClock.scheduler)
+        val copyDispatcher = dispatcher ?: StandardTestDispatcher(mainClock.scheduler)
         val viewModel = CopyViewModel(
             engine = engine,
             repository = DefaultCopyRepository(InMemoryPreferences()),
             directoryChooser = ScriptedDirectoryChooser().apply { enqueue(source.path, destination.path) },
-            defaultDispatcher = dispatcher,
-            ioDispatcher = dispatcher,
+            defaultDispatcher = copyDispatcher,
+            ioDispatcher = copyDispatcher,
         )
         setContent {
             val uiState by viewModel.uiState.collectAsState()
             MoniCopyScreen(
-                uiState = state ?: uiState,
+                uiState = uiState,
                 viewModel = viewModel,
                 navigationState = NavigationState(),
                 modifier = Modifier.fillMaxSize(),

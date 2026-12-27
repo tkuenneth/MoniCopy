@@ -338,6 +338,17 @@ val CopyViewModelTests by testSuite(
             assertEquals(CopyState.IDLE, harness.viewModel.uiState.value.copyState)
         }
 
+        test("ignored directories are passed to the copy and to the deletion of orphans") { harness ->
+            val ignored = harness.directory.createSubdirectory("ignored")
+            harness.directoryChooser.enqueue(ignored)
+            harness.viewModel.addIgnore()
+
+            harness.viewModel.onActionButtonClick()
+
+            harness.runUntilFinished()
+            assertEquals(List(2) { listOf(ignored) }, harness.engine.passedIgnores)
+        }
+
         test("preserve symbolic links preference loads, saves, and is passed to the engine") { defaultHarness ->
             val harness = CopyViewModelHarness(
                 directory = defaultHarness.directory,

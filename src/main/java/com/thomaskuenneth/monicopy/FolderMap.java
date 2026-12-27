@@ -18,37 +18,36 @@ package com.thomaskuenneth.monicopy;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.Iterator;
+import java.util.List;
 import java.util.TreeSet;
 
-/**
- * This class stores absolute path names of folders.
- *
- * @author Thomas Kuenneth
- */
 public class FolderMap {
 
     private final TreeSet<File> parents = new TreeSet<>();
 
-    public void fill(File base) {
+    public void fill(File base, List<String> ignores) {
         parents.clear();
-        _fill(base);
+        if (base.isDirectory()) {
+            add(base, ignores);
+        }
     }
 
     public Iterator<File> getIterator() {
         return parents.descendingIterator();
     }
 
-    private void _fill(File dir) {
-        if (Files.isSymbolicLink(dir.toPath())) {
+    private void add(File directory, List<String> ignores) {
+        if (ignores.contains(directory.getAbsolutePath())) {
             return;
         }
-        if (dir.isDirectory()) {
-            parents.add(dir);
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    _fill(file);
-                }
+        parents.add(directory);
+        File[] children = directory.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            if (child.isDirectory() && !Files.isSymbolicLink(child.toPath())) {
+                add(child, ignores);
             }
         }
     }

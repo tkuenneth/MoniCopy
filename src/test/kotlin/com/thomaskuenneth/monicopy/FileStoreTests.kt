@@ -18,9 +18,11 @@ package com.thomaskuenneth.monicopy
 import de.infix.testBalloon.framework.core.testSuite
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -39,6 +41,16 @@ val FileStoreTests by testSuite {
             assertEquals(kept.absolutePath, files.single().absolutePath)
             assertTrue(files.none { it.name == "secret.txt" })
             assertEquals(1, store.numberOfDirectories)
+        }
+
+        test("a scan that is stopped between two entries does not go on") { directory ->
+            repeat(3) { directory.resolve("$it.txt").writeText("ok") }
+            var checks = 0
+            val store = FileStore { if (++checks > 2) throw CancellationException() }
+
+            assertFailsWith<CancellationException> { store.fill(directory.toFile(), emptyList()) }
+
+            assertEquals(1, store.numberOfFiles)
         }
 
         test("symbolic links are collected when scanning") { directory ->
