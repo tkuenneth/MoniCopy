@@ -41,6 +41,12 @@ val DefaultAppRepositoryTests by testSuite {
         assertTrue(repository.getShowExtendedAboutDialog())
     }
 
+    test("an unknown colour scheme falls back to System") {
+        val prefs = InMemoryPreferences().apply { put("colorSchemeMode", "not-a-real-scheme") }
+
+        assertEquals(ColorSchemeMode.System, DefaultAppRepository(prefs).getColorSchemeMode())
+    }
+
     test("saved settings are there at the next start") {
         val prefs = InMemoryPreferences()
         DefaultAppRepository(prefs).apply {

@@ -62,11 +62,14 @@ import com.thomaskuenneth.monicopy.generated.resources.find_files
 import com.thomaskuenneth.monicopy.generated.resources.find_orphans
 import com.thomaskuenneth.monicopy.generated.resources.finding_files_paused_a11y
 import com.thomaskuenneth.monicopy.generated.resources.finding_orphans_paused_a11y
+import com.thomaskuenneth.monicopy.generated.resources.number_of_files
 import com.thomaskuenneth.monicopy.generated.resources.number_of_files_and_directories
+import com.thomaskuenneth.monicopy.generated.resources.number_of_folders
 import com.thomaskuenneth.monicopy.generated.resources.orphan_progress
 import com.thomaskuenneth.monicopy.generated.resources.progress_a11y
 import com.thomaskuenneth.monicopy.generated.resources.progress_paused_a11y
 import com.thomaskuenneth.monicopy.generated.resources.progress_percent
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val StatusColumnMaxWidth = 360.dp
@@ -166,8 +169,16 @@ fun InFlightPane(uiState: CopyUiState) {
                                 Text(
                                     text = stringResource(
                                         Res.string.number_of_files_and_directories,
-                                        status.fileCount,
-                                        status.subfolderCount,
+                                        pluralStringResource(
+                                            Res.plurals.number_of_files,
+                                            status.fileCount.toInt(),
+                                            status.fileCount,
+                                        ),
+                                        pluralStringResource(
+                                            Res.plurals.number_of_folders,
+                                            status.subfolderCount.toInt(),
+                                            status.subfolderCount,
+                                        ),
                                     ),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,

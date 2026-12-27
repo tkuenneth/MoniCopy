@@ -25,10 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -78,13 +76,12 @@ fun SessionReportPane(
         }
     }
     val listState = rememberLazyListState()
-    val bringIntoViewRequester = remember { BringIntoViewRequester() }
     val itemFade = MoniCopyAnimations.rememberCrossfadeSpec()
     val itemPlacement = MoniCopyAnimations.rememberPlacementSpec()
-    val lastItemKey = listItems.lastOrNull()?.stableKey
-    LaunchedEffect(lastItemKey) {
-        if (lastItemKey != null) {
-            bringIntoViewRequester.bringIntoView()
+    val showsEnd = !listState.canScrollForward
+    LaunchedEffect(listItems.size) {
+        if (listItems.isNotEmpty() && showsEnd) {
+            listState.scrollToItem(listItems.lastIndex)
         }
     }
     val timeFormatter = remember {
@@ -114,24 +111,16 @@ fun SessionReportPane(
                 contentPadding = PaddingValues(UIConstants.PREFERRED_HORIZONTAL_PADDING),
                 verticalArrangement = Arrangement.spacedBy(UIConstants.SMALL_VERTICAL_PADDING),
             ) {
-                itemsIndexed(
+                items(
                     items = listItems,
-                    key = { _, item -> item.stableKey },
-                    contentType = { _, item -> item::class },
-                ) { index, item ->
-                    val itemModifier = Modifier
-                        .animateItem(
-                            fadeInSpec = itemFade,
-                            fadeOutSpec = itemFade,
-                            placementSpec = itemPlacement,
-                        )
-                        .then(
-                            if (index == listItems.lastIndex) {
-                                Modifier.bringIntoViewRequester(bringIntoViewRequester)
-                            } else {
-                                Modifier
-                            },
-                        )
+                    key = { item -> item.stableKey },
+                    contentType = { item -> item::class },
+                ) { item ->
+                    val itemModifier = Modifier.animateItem(
+                        fadeInSpec = itemFade,
+                        fadeOutSpec = itemFade,
+                        placementSpec = itemPlacement,
+                    )
                     when (item) {
                         is SessionReportListItem.Header -> {
                             SessionReasonHeader(

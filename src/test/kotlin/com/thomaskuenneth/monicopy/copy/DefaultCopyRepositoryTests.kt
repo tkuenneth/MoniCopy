@@ -19,6 +19,7 @@ import com.thomaskuenneth.monicopy.InMemoryPreferences
 import com.thomaskuenneth.monicopy.createSubdirectory
 import com.thomaskuenneth.monicopy.temporaryDirectoryFixture
 import de.infix.testBalloon.framework.core.testSuite
+import java.util.prefs.Preferences
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
@@ -87,17 +88,21 @@ val DefaultCopyRepositoryTests by testSuite {
             assertEquals(saved, DefaultCopyRepository(prefs).load())
         }
 
-        test("directories that no longer exist are left out of the lists") { directory ->
+        test("directories that no longer exist are left out of the recent ones") { directory ->
             val existing = directory.createSubdirectory("existing")
             val gone = directory.resolve("gone").toString()
             val repository = DefaultCopyRepository(InMemoryPreferences())
-            repository.saveIgnores(listOf(gone, existing))
             repository.saveHistory(DirectoryRole.Source, listOf(existing, gone))
 
-            val loaded = repository.load()
+            assertEquals(listOf(existing), repository.load().histories[DirectoryRole.Source])
+        }
 
-            assertEquals(listOf(existing), loaded.ignores)
-            assertEquals(listOf(existing), loaded.histories[DirectoryRole.Source])
+        test("an ignored directory stays ignored while its drive is not connected") { directory ->
+            val gone = directory.resolve("gone").toString()
+            val repository = DefaultCopyRepository(InMemoryPreferences())
+            repository.saveIgnores(listOf(gone))
+
+            assertEquals(listOf(gone), repository.load().ignores)
         }
 
         test("a cleared directory stays cleared") { directory ->
@@ -111,4 +116,25 @@ val DefaultCopyRepositoryTests by testSuite {
             assertNull(repository.load().destDir)
         }
     }
+
+    test("more ignored directories than fit into one stored value are kept") {
+        val repository = DefaultCopyRepository(InMemoryPreferences())
+
+        repository.saveIgnores(LONGER_THAN_ONE_VALUE)
+
+        assertEquals(LONGER_THAN_ONE_VALUE, repository.load().ignores)
+    }
+
+    test("removed ignored directories do not come back from a longer list saved before") {
+        val repository = DefaultCopyRepository(InMemoryPreferences())
+        repository.saveIgnores(LONGER_THAN_ONE_VALUE)
+
+        repository.saveIgnores(LONGER_THAN_ONE_VALUE.take(1))
+        assertEquals(LONGER_THAN_ONE_VALUE.take(1), repository.load().ignores)
+
+        repository.saveIgnores(emptyList())
+        assertEquals(emptyList(), repository.load().ignores)
+    }
 }
+
+private val LONGER_THAN_ONE_VALUE = List(Preferences.MAX_VALUE_LENGTH / 10) { "/ignored/directory $it" }

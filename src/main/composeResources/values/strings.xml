@@ -26,7 +26,15 @@
     <string name="no_overlap">The source and destination folders must not contain each other</string>
     <string name="cannot_read">Cannot read from source</string>
     <string name="cannot_write">Cannot write to destination</string>
-    <string name="number_of_files_and_directories">%1$d files in %2$d folders</string>
+    <string name="number_of_files_and_directories">%1$s in %2$s</string>
+    <plurals name="number_of_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="number_of_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
     <string name="find_files">Finding files to copy</string>
     <string name="find_orphans">Finding orphaned files and folders</string>
     <string name="copy_progress">Copying</string>

@@ -17,20 +17,29 @@
 
 package com.thomaskuenneth.monicopy.ui
 
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import com.thomaskuenneth.monicopy.NavigationState
 import com.thomaskuenneth.monicopy.copy.ControllableCopyEngine
 import com.thomaskuenneth.monicopy.copy.CopyPreferences
@@ -40,11 +49,13 @@ import com.thomaskuenneth.monicopy.copy.RecordingCopyRepository
 import com.thomaskuenneth.monicopy.copy.ScriptedDirectoryChooser
 import com.thomaskuenneth.monicopy.createSubdirectory
 import com.thomaskuenneth.monicopy.generated.resources.Res
+import com.thomaskuenneth.monicopy.generated.resources.cannot_read
 import com.thomaskuenneth.monicopy.generated.resources.delete_orphaned_files
 import com.thomaskuenneth.monicopy.temporaryDirectoryFixture
 import de.infix.testBalloon.framework.core.TestCompartment
 import de.infix.testBalloon.framework.core.testSuite
 import java.nio.file.Path
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.jetbrains.compose.resources.getString
 
@@ -99,8 +110,37 @@ val SetupPaneTests by testSuite(compartment = { TestCompartment.RealTime }) {
                 )
             }
         }
+
+        test("an ignored directory tells assistive technologies whether it is selected") { directory ->
+            val ignored = directory.createSubdirectory(IGNORED_NAME)
+
+            setupPaneTest(CopyPreferences(ignores = listOf(ignored))) {
+                val row = onNode(hasText(IGNORED_NAME) and isToggleable())
+                row.assertIsOff()
+
+                row.performClick()
+                row.assertIsOn()
+
+                row.performClick()
+                row.assertIsOff()
+            }
+        }
+
+        test("the warning uses the theme's error colour") { directory ->
+            val warning = getString(Res.string.cannot_read)
+            val missing = directory.resolve("missing").toString()
+
+            setupPaneTest(CopyPreferences(sourceDir = missing, destDir = directory.toString())) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                onNodeWithText(warning).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+
+                assertEquals(lightColorScheme().error, layouts.single().layoutInput.style.color)
+            }
+        }
     }
 }
+
+private const val IGNORED_NAME = "ignored"
 
 private class SetupPanePaths(directory: Path) {
     val source = directory.createSubdirectory("source")

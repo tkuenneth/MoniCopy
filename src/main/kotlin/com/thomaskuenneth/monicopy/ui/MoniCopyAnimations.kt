@@ -33,12 +33,7 @@ object MoniCopyAnimations {
     private val fallbackEffectsSpec: FiniteAnimationSpec<Float> =
         MotionScheme.expressive().defaultEffectsSpec()
 
-    private val fallbackSpatialSpec: FiniteAnimationSpec<IntSize> =
-        MotionScheme.expressive().defaultSpatialSpec()
-
     val crossfadeSpec: FiniteAnimationSpec<Float> = fallbackEffectsSpec
-
-    val spatialSpec: FiniteAnimationSpec<IntSize> = fallbackSpatialSpec
 
     fun fadeTransition(): ContentTransform =
         fadeIn(animationSpec = fallbackEffectsSpec) togetherWith

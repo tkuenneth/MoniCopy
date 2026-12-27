@@ -26,7 +26,9 @@ class DefaultAppRepository(
     private val prefs: Preferences = Preferences.userRoot().node("com/thomaskuenneth/monicopy/jvm/app"),
 ) : AppRepository {
     override fun getColorSchemeMode(): ColorSchemeMode =
-        ColorSchemeMode.valueOf(prefs.get(KEY_COLOR_SCHEME_MODE, ColorSchemeMode.System.name))
+        prefs.get(KEY_COLOR_SCHEME_MODE, null).let { saved ->
+            ColorSchemeMode.entries.firstOrNull { it.name == saved } ?: ColorSchemeMode.System
+        }
 
     override fun setColorSchemeMode(value: ColorSchemeMode) {
         prefs.put(KEY_COLOR_SCHEME_MODE, value.name)

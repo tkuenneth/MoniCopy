@@ -29,8 +29,10 @@ class DefaultCopyRepository(
             preserveSymbolicLinks = prefs.getBoolean(PRESERVE_SYMBOLIC_LINKS, true),
             sourceDir = prefs.get(KEY_FILE_FROM, "").takeIf { it.isNotEmpty() },
             destDir = prefs.get(KEY_FILE_TO, "").takeIf { it.isNotEmpty() },
-            ignores = readDirectories(KEY_IGNORES),
-            histories = DirectoryRole.entries.associateWith { readDirectories(it.historyKey) },
+            ignores = readPaths(KEY_IGNORES),
+            histories = DirectoryRole.entries.associateWith { role ->
+                readPaths(role.historyKey).filter { File(it).isDirectory }
+            },
         )
     }
 
@@ -55,20 +57,30 @@ class DefaultCopyRepository(
     }
 
     override fun saveIgnores(ignores: List<String>) {
-        writeDirectories(KEY_IGNORES, ignores)
+        writePaths(KEY_IGNORES, ignores)
     }
 
     override fun saveHistory(role: DirectoryRole, paths: List<String>) {
-        writeDirectories(role.historyKey, paths)
+        writePaths(role.historyKey, paths)
     }
 
-    private fun readDirectories(key: String): List<String> =
-        prefs.get(key, "").split("\n").filter { it.isNotEmpty() && File(it).isDirectory }
+    private fun readPaths(key: String): List<String> =
+        partKeys(key)
+            .map { prefs.get(it, null) }
+            .takeWhile { it != null }
+            .joinToString("")
+            .split("\n")
+            .filter { it.isNotEmpty() }
 
-    private fun writeDirectories(key: String, paths: List<String>) {
-        prefs.put(key, paths.joinToString("\n"))
+    private fun writePaths(key: String, paths: List<String>) {
+        val parts = paths.joinToString("\n").chunked(Preferences.MAX_VALUE_LENGTH)
+        partKeys(key).zip(parts.asSequence()).forEach { (partKey, part) -> prefs.put(partKey, part) }
+        partKeys(key).drop(parts.size).takeWhile { prefs.get(it, null) != null }.forEach(prefs::remove)
         prefs.flush()
     }
+
+    private fun partKeys(key: String): Sequence<String> =
+        generateSequence(0) { it + 1 }.map { if (it == 0) key else "$key$it" }
 
     companion object {
         private const val KEY_FILE_FROM = "fileFrom"

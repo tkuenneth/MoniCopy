@@ -44,6 +44,24 @@ val InFlightPaneTests by testSuite(compartment = { TestCompartment.RealTime }) {
         }
     }
 
+    val countCases = listOf(
+        Triple(1L, 1L, "1 file in 1 folder"),
+        Triple(1L, 2L, "1 file in 2 folders"),
+        Triple(2L, 1L, "2 files in 1 folder"),
+        Triple(0L, 0L, "0 files in 0 folders"),
+    )
+    for ((files, folders, expected) in countCases) {
+        test("the counts read $expected") {
+            runComposeUiTest {
+                setContent {
+                    InFlightPane(CopyUiState(copyState = CopyState.COPYING, fileCount = files, subfolderCount = folders))
+                }
+
+                onNodeWithText(expected).assertIsDisplayed()
+            }
+        }
+    }
+
     test("without issues there is no list") {
         val heading = getString(Res.string.session_issues)
 

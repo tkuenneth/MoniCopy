@@ -23,7 +23,6 @@ version = properties.getProperty("VERSION")
     ?: error("VERSION not found in ${file.absolutePath}")
 val buildVersion = properties.getProperty("BUILD_VERSION")
     ?: error("BUILD_VERSION not found in ${file.absolutePath}")
-val isMacOs = System.getProperty("os.name").contains("Mac", ignoreCase = true)
 
 repositories {
     google()
@@ -80,7 +79,6 @@ tasks.named("copyNonXmlValueResourcesForMain").configure {
 }
 
 tasks.withType<Test>().configureEach {
-    // DefaultCopyEngine holds three IoBuffers.DEFAULT_LENGTH arrays (~192 MiB at 64 MiB).
     maxHeapSize = "1g"
 }
 
@@ -94,13 +92,7 @@ compose.desktop {
     application {
         mainClass = "com.thomaskuenneth.monicopy.MainKt"
         jvmArgs("-Xms1g")
-        if (isMacOs) {
-            jvmArgs(
-                "-Xdock:icon=${project.file("src/main/composeResources/drawable/app_icon.png").absolutePath}",
-            )
-        }
         buildTypes.release.proguard {
-            configurationFiles.from(project.file("compose-desktop.pro"))
             optimize.set(false)
         }
         nativeDistributions {
@@ -111,15 +103,13 @@ compose.desktop {
             copyright = "Copyright 2017 - 2026 Thomas Kuenneth"
             vendor = "Thomas Kuenneth"
             licenseFile.set(project.file("LICENSE"))
-            modules("java.instrument", "java.prefs", "jdk.unsupported")
+            modules("java.instrument", "java.prefs", "jdk.accessibility", "jdk.unsupported")
             macOS {
                 bundleID = "com.thomaskuenneth.monicopy"
                 iconFile.set(project.file("artwork/MoniCopy.icns"))
                 packageBuildVersion = buildVersion
                 appCategory = "public.app-category.utilities"
                 signing {
-                    // Local runDistributable stays unsigned (multiple Developer ID
-                    // certs in login). GitHub Actions sets CI=true and signs there.
                     sign.set(
                         providers.environmentVariable("CI")
                             .map { it == "true" }
