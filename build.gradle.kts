@@ -1,3 +1,5 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.io.*
 import java.util.*
@@ -71,7 +73,45 @@ compose.resources {
     packageOfResClass = "com.thomaskuenneth.monicopy.generated.resources"
 }
 
+abstract class GenerateAboutLibrariesConfig : DefaultTask() {
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val thirdParty: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val config: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val libraries = config.get().dir("libraries").asFile
+        val licenses = config.get().dir("licenses").asFile
+        config.get().asFile.deleteRecursively()
+        libraries.mkdirs()
+        licenses.mkdirs()
+        thirdParty.get().asFile.listFiles(File::isDirectory).orEmpty().forEach { component ->
+            File(component, LIBRARY).copyTo(File(libraries, "${component.name}.json"))
+            val text = component.listFiles { file -> file.isFile && !file.isHidden && file.name !in setOf(LIBRARY, LICENSE) }.orEmpty().single()
+            val details = JsonSlurper().parse(File(component, LICENSE)) as Map<*, *>
+            File(licenses, "${component.name}.json").writeText(JsonOutput.toJson(details + ("content" to text.readText())))
+        }
+    }
+
+    private companion object {
+        const val LIBRARY = "library.json"
+        const val LICENSE = "license.json"
+    }
+}
+
+val generateAboutLibrariesConfig = tasks.register<GenerateAboutLibrariesConfig>("generateAboutLibrariesConfig") {
+    thirdParty = layout.projectDirectory.dir("third_party")
+    config = layout.buildDirectory.dir("generated/aboutLibrariesConfig")
+}
+
 aboutLibraries {
+    collect {
+        configPath = generateAboutLibrariesConfig.flatMap { it.config }
+    }
     export {
         prettyPrint = true
         outputFile = file("src/main/composeResources/files/aboutlibraries.json")

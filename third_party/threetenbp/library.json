@@ -1,0 +1,17 @@
+{
+  "uniqueId": "org.threeten:threetenbp",
+  "developers": [
+    {
+      "name": "Stephen Colebourne"
+    },
+    {
+      "name": "Michael Nascimento Santos"
+    }
+  ],
+  "description": "The implementation of date/time calculations in kotlinx-datetime is based on ThreeTen backport project.",
+  "name": "ThreeTen backport project",
+  "website": "https://github.com/ThreeTen/threetenbp",
+  "licenses": [
+    "threetenbp"
+  ]
+}
