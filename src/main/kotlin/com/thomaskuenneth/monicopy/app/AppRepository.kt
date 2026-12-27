@@ -20,4 +20,6 @@ interface AppRepository {
     fun setColorSchemeMode(value: ColorSchemeMode)
     fun getShowExtendedAboutDialog(): Boolean
     fun setShowExtendedAboutDialog(value: Boolean)
+    fun getWhatsNewLastShownInVersion(): Long
+    fun setWhatsNewLastShownInVersion(value: Long)
 }

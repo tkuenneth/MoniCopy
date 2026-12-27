@@ -21,12 +21,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+private const val SHOWN_IN_VERSION = 2026122702L
+
 val DefaultAppRepositoryTests by testSuite {
     test("without stored settings the defaults are used") {
         val repository = DefaultAppRepository(InMemoryPreferences())
 
         assertEquals(ColorSchemeMode.System, repository.getColorSchemeMode())
         assertFalse(repository.getShowExtendedAboutDialog())
+        assertEquals(0L, repository.getWhatsNewLastShownInVersion())
     }
 
     test("settings of earlier versions are read") {
@@ -52,11 +55,13 @@ val DefaultAppRepositoryTests by testSuite {
         DefaultAppRepository(prefs).apply {
             setColorSchemeMode(ColorSchemeMode.Light)
             setShowExtendedAboutDialog(true)
+            setWhatsNewLastShownInVersion(SHOWN_IN_VERSION)
         }
 
         val repository = DefaultAppRepository(prefs)
 
         assertEquals(ColorSchemeMode.Light, repository.getColorSchemeMode())
         assertTrue(repository.getShowExtendedAboutDialog())
+        assertEquals(SHOWN_IN_VERSION, repository.getWhatsNewLastShownInVersion())
     }
 }

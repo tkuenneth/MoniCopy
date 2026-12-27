@@ -37,6 +37,7 @@ data class AppUiState(
     val aboutVisibility: SheetVisibility = SheetVisibility.Hidden,
     val settingsVisibility: SheetVisibility = SheetVisibility.Hidden,
     val openSourceLicensesVisibility: SheetVisibility = SheetVisibility.Hidden,
+    val whatsNewVisibility: SheetVisibility = SheetVisibility.Hidden,
     val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.System,
     val showExtendedAboutDialog: Boolean = false,
 )
@@ -47,6 +48,8 @@ class AppViewModel(
     platformInfo: PlatformInfo,
 ) : ViewModel() {
 
+    private val currentVersion = platformInfo.appBuildVersion.toLong()
+
     private val _uiState = MutableStateFlow(
         AppUiState(
             platformName = platformInfo.platformName,
@@ -54,6 +57,11 @@ class AppViewModel(
             appBuildVersion = platformInfo.appBuildVersion,
             operatingSystem = platformInfo.operatingSystem,
             showExtendedAboutDialogCheckbox = platformInfo.showExtendedAboutDialogCheckbox,
+            whatsNewVisibility = if (hasUnseenReleaseNotes()) {
+                SheetVisibility.Visible
+            } else {
+                SheetVisibility.Hidden
+            },
             colorSchemeMode = repository.getColorSchemeMode(),
             showExtendedAboutDialog = repository.getShowExtendedAboutDialog(),
         ),
@@ -95,6 +103,20 @@ class AppViewModel(
             )
         }
     }
+
+    fun showWhatsNew() {
+        _uiState.update { it.copy(whatsNewVisibility = SheetVisibility.Visible) }
+    }
+
+    fun onWhatsNewDismissed() {
+        _uiState.update { it.copy(whatsNewVisibility = SheetVisibility.Hidden) }
+        if (hasUnseenReleaseNotes()) {
+            repository.setWhatsNewLastShownInVersion(currentVersion)
+        }
+    }
+
+    private fun hasUnseenReleaseNotes(): Boolean =
+        repository.getWhatsNewLastShownInVersion() < currentVersion
 
     fun setColorSchemeMode(colorSchemeMode: ColorSchemeMode) {
         _uiState.update { it.copy(colorSchemeMode = colorSchemeMode) }

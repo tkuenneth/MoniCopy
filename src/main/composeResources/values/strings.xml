@@ -63,6 +63,8 @@
     <string name="about_copyright">Copyright 2017 - 2026 Thomas Kuenneth</string>
     <string name="about_license">Licensed under the Apache License, Version 2.0</string>
     <string name="open_source_licenses">Open source licenses</string>
+    <string name="whats_new">What's new in %1$s %2$s</string>
+    <string name="see_whats_new">See what's new in this version</string>
     <string name="quit">Quit</string>
     <string name="view">View</string>
     <string name="back">Back</string>

@@ -28,6 +28,7 @@ import com.thomaskuenneth.monicopy.app.AppViewModel
 import com.thomaskuenneth.monicopy.app.OpenSourceLicensesSheet
 import com.thomaskuenneth.monicopy.app.SheetVisibility
 import com.thomaskuenneth.monicopy.app.Settings
+import com.thomaskuenneth.monicopy.app.WhatsNew
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,6 +58,11 @@ fun AppBottomSheets(
         OpenSourceLicensesSheet(
             onDismiss = { appViewModel.showOpenSourceLicenses(false) },
         )
+    }
+    if (appUiState.whatsNewVisibility == SheetVisibility.Visible) {
+        AppBottomSheet(onDismiss = appViewModel::onWhatsNewDismissed) {
+            WhatsNew(appVersion = appUiState.appVersion, modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 

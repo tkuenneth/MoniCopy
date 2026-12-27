@@ -156,6 +156,7 @@ fun main() {
                     },
                     showAbout = { viewModel.showAboutSheet(true) },
                     showOpenSourceLicenses = { viewModel.showOpenSourceLicenses(true) },
+                    showWhatsNew = viewModel::showWhatsNew,
                     showSettings = { viewModel.showSettingsSheet(true) },
                 )
             }

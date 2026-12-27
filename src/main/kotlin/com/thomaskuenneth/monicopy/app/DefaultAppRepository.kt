@@ -20,6 +20,7 @@ import java.util.prefs.Preferences
 
 private const val KEY_COLOR_SCHEME_MODE = "colorSchemeMode"
 private const val KEY_SHOW_EXTENDED_ABOUT_DIALOG = "showExtendedAboutDialog"
+private const val KEY_WHATS_NEW_LAST_SHOWN_IN_VERSION = "whatsNewLastShownInVersion"
 
 @Single
 class DefaultAppRepository(
@@ -40,6 +41,14 @@ class DefaultAppRepository(
 
     override fun setShowExtendedAboutDialog(value: Boolean) {
         prefs.putBoolean(KEY_SHOW_EXTENDED_ABOUT_DIALOG, value)
+        prefs.flush()
+    }
+
+    override fun getWhatsNewLastShownInVersion(): Long =
+        prefs.getLong(KEY_WHATS_NEW_LAST_SHOWN_IN_VERSION, 0L)
+
+    override fun setWhatsNewLastShownInVersion(value: Long) {
+        prefs.putLong(KEY_WHATS_NEW_LAST_SHOWN_IN_VERSION, value)
         prefs.flush()
     }
 }

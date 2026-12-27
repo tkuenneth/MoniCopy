@@ -59,6 +59,51 @@ val AppViewModelTests by testSuite {
             assertTrue(harness.repository.storedShowExtendedAboutDialog)
         }
     }
+
+    test("the release notes open at the very first start") {
+        assertEquals(SheetVisibility.Visible, viewModelAfter(lastShownInVersion = 0).uiState.value.whatsNewVisibility)
+    }
+
+    test("the release notes open once after an update") {
+        val repository = RecordingAppRepository()
+
+        val updated = viewModelAfter(lastShownInVersion = CURRENT_VERSION - 1, repository)
+        assertEquals(SheetVisibility.Visible, updated.uiState.value.whatsNewVisibility)
+        updated.onWhatsNewDismissed()
+
+        assertEquals(SheetVisibility.Hidden, updated.uiState.value.whatsNewVisibility)
+        assertEquals(CURRENT_VERSION, repository.storedWhatsNewLastShownInVersion)
+    }
+
+    test("release notes that were seen stay closed until they are asked for") {
+        val viewModel = viewModelAfter(lastShownInVersion = CURRENT_VERSION)
+        assertEquals(SheetVisibility.Hidden, viewModel.uiState.value.whatsNewVisibility)
+
+        viewModel.showWhatsNew()
+
+        assertEquals(SheetVisibility.Visible, viewModel.uiState.value.whatsNewVisibility)
+    }
+
+    test("reading the release notes of an older version does not forget that newer ones were seen") {
+        val repository = RecordingAppRepository()
+        val older = viewModelAfter(lastShownInVersion = CURRENT_VERSION + 1, repository)
+
+        older.showWhatsNew()
+        older.onWhatsNewDismissed()
+
+        assertEquals(SheetVisibility.Hidden, older.uiState.value.whatsNewVisibility)
+        assertEquals(CURRENT_VERSION + 1, repository.storedWhatsNewLastShownInVersion)
+    }
+}
+
+private const val CURRENT_VERSION = 2026122702L
+
+private fun viewModelAfter(
+    lastShownInVersion: Long,
+    repository: RecordingAppRepository = RecordingAppRepository(),
+): AppViewModel {
+    repository.storedWhatsNewLastShownInVersion = lastShownInVersion
+    return AppViewModel(repository, FixedPlatformInfo(appBuildVersion = CURRENT_VERSION.toString()))
 }
 
 private class AppViewModelHarness {
@@ -72,6 +117,7 @@ private class AppViewModelHarness {
 private class RecordingAppRepository : AppRepository {
     var storedColorSchemeMode: ColorSchemeMode = ColorSchemeMode.System
     var storedShowExtendedAboutDialog: Boolean = false
+    var storedWhatsNewLastShownInVersion: Long = 0
 
     override fun getColorSchemeMode(): ColorSchemeMode = storedColorSchemeMode
     override fun setColorSchemeMode(value: ColorSchemeMode) {
@@ -82,12 +128,18 @@ private class RecordingAppRepository : AppRepository {
     override fun setShowExtendedAboutDialog(value: Boolean) {
         storedShowExtendedAboutDialog = value
     }
+
+    override fun getWhatsNewLastShownInVersion(): Long = storedWhatsNewLastShownInVersion
+    override fun setWhatsNewLastShownInVersion(value: Long) {
+        storedWhatsNewLastShownInVersion = value
+    }
 }
 
-internal class FixedPlatformInfo : PlatformInfo {
+internal class FixedPlatformInfo(
+    override val appBuildVersion: String = "0",
+) : PlatformInfo {
     override val platformName: String = "test"
     override val appVersion: String = "0.0.0"
-    override val appBuildVersion: String = "0"
     override val operatingSystem: OperatingSystem = OperatingSystem.Unknown
     override val showExtendedAboutDialogCheckbox: Boolean = true
 }

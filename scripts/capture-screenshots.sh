@@ -1,24 +1,4 @@
-#!/bin/zsh
-# Re-captures the six README screenshots:
-#   macos_01.png  setup with source, destination and recent folders
-#   macos_02.png  ignored directories
-#   macos_03.png  finding files to copy
-#   macos_04.png  copying (once at least 20 % are done)
-#   macos_05.png  deleting orphaned files (once at least 30 % are done)
-#   macos_06.png  finished
-# Afterwards scripts/create_gif.sh turns them into MoniCopy-animated.gif.
-#
-# Source and destination live in /tmp/monicopy-screenshots and are created by the
-# prepareScreenshots Gradle task, which also writes matching MoniCopy preferences.
-# Before that, the preference domains Java uses (com.thomaskuenneth.monicopy and
-# com.apple.java.util.prefs) are exported. When the script ends and MoniCopy has quit,
-# every domain whose contents changed is deleted and re-imported from its backup, and
-# /tmp/monicopy-screenshots is deleted. A copy is only started when the saved source and
-# destination are the /tmp folders and the window shows the /tmp recent folders.
-#
-# Usage: scripts/capture-screenshots.sh [--build | app-path] [output-dir]
-# The app defaults to /Applications/MoniCopy.app; --build builds and uses the release app of this project.
-# Needs screen recording and accessibility permission for the terminal running it.
+#!/bin/bash
 set -euo pipefail
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,6 +19,8 @@ app_pid() {
     pgrep -f "$APP/Contents/MacOS/MoniCopy" | head -1 || true
 }
 
+is_running() { [[ -n "$(app_pid)" ]]; }
+
 quit_app() {
     [[ -z "$(app_pid)" ]] && return 0
     osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
@@ -57,7 +39,7 @@ backup_preferences() {
     rm -rf "$BACKUPS"
     mkdir -p "$BACKUPS"
     local domain
-    for domain in $DOMAINS; do
+    for domain in "${DOMAINS[@]}"; do
         defaults export "$domain" "$BACKUPS/$domain.plist"
         plutil -lint -s "$BACKUPS/$domain.plist" || { echo "backup of $domain is not a valid plist" >&2; exit 1; }
     done
@@ -67,7 +49,7 @@ backup_preferences() {
 
 restore_preferences() {
     local domain
-    for domain in $DOMAINS; do
+    for domain in "${DOMAINS[@]}"; do
         defaults export "$domain" "$WORK/$domain.now.plist"
         if same_plist "$BACKUPS/$domain.plist" "$WORK/$domain.now.plist"; then
             log "unchanged: $domain"
@@ -196,7 +178,6 @@ press() {
 }
 
 wait_until() {
-    # $1 = timeout seconds, $2 = description, rest = command that must succeed
     local timeout="$1" what="$2"
     shift 2
     local deadline=$((SECONDS + timeout))
@@ -228,7 +209,6 @@ uses_screenshot_folders() {
 }
 
 percent_at_least() {
-    # $1 = progress label, $2 = minimum percent
     local percent
     percent="$(texts | sed -nE "s/^$1, ([0-9]+) percent\$/\\1/p" | head -1)"
     [[ -n "$percent" ]] && (( percent >= $2 ))
@@ -243,15 +223,13 @@ capture() {
     log "wrote $OUT/$1"
 }
 
-# 1. Back up the preferences, then create the test data and the screenshot preferences
 trap finish EXIT
 backup_preferences
 (cd "$PROJECT" && ./gradlew -q prepareScreenshots)
 log "prepared $ROOT"
 
-# 2. Setup and ignored directories
 open -a "$APP"
-wait_until 30 "MoniCopy started" test -n "$(app_pid)"
+wait_until 30 "MoniCopy started" is_running
 APP_PID="$(app_pid)"
 wait_until 30 "setup shown" shows "Start"
 WINDOW_ID="$("$WORK/window_id" "$APP_PID")"
@@ -268,7 +246,6 @@ capture macos_02.png
 press "Back"
 wait_until 10 "setup shown again" shows "Ignored directories"
 
-# 3. Copying, only with the /tmp folders
 if ! uses_screenshot_folders; then
     echo "MoniCopy is not set to $ROOT/source and $ROOT/destination; not starting a copy. Texts mentioning $ROOT:" >&2
     texts | grep -F "$ROOT" >&2 || true
@@ -286,5 +263,4 @@ wait_until 300 "finished" shows "Finish"
 sleep 1
 capture macos_06.png
 
-# 4. Animated GIF
 "$PROJECT/scripts/create_gif.sh" "$OUT"

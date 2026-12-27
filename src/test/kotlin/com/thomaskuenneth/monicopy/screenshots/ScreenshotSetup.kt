@@ -15,6 +15,7 @@
  */
 package com.thomaskuenneth.monicopy.screenshots
 
+import com.thomaskuenneth.monicopy.app.DefaultAppRepository
 import com.thomaskuenneth.monicopy.app.DefaultWindowRepository
 import com.thomaskuenneth.monicopy.app.WindowPreferences
 import com.thomaskuenneth.monicopy.copy.DefaultCopyRepository
@@ -61,6 +62,7 @@ fun main() {
         saveHistory(DirectoryRole.Source, (listOf(source) + recentSources).map(File::getPath))
         saveHistory(DirectoryRole.Destination, (listOf(destination) + recentDestinations).map(File::getPath))
     }
+    DefaultAppRepository().setWhatsNewLastShownInVersion(Long.MAX_VALUE)
     DefaultWindowRepository().save(
         WindowPreferences(
             x = WINDOW_POSITION,

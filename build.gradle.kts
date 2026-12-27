@@ -36,6 +36,10 @@ kotlin {
     }
 }
 
+tasks.processResources {
+    from("whatsnew.md")
+}
+
 dependencies {
     implementation(libs.compose.components.resources)
     implementation(libs.compose.runtime)

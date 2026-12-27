@@ -28,6 +28,7 @@ import com.thomaskuenneth.monicopy.generated.resources.file
 import com.thomaskuenneth.monicopy.generated.resources.help
 import com.thomaskuenneth.monicopy.generated.resources.open_source_licenses
 import com.thomaskuenneth.monicopy.generated.resources.quit
+import com.thomaskuenneth.monicopy.generated.resources.see_whats_new
 import com.thomaskuenneth.monicopy.generated.resources.settings
 import com.thomaskuenneth.monicopy.generated.resources.view
 import com.thomaskuenneth.monicopy.platform.OperatingSystem
@@ -40,6 +41,7 @@ fun FrameWindowScope.MoniCopyMenuBar(
     exit: () -> Unit,
     showAbout: () -> Unit,
     showOpenSourceLicenses: () -> Unit,
+    showWhatsNew: () -> Unit,
     showSettings: () -> Unit,
 ) {
     MenuBar {
@@ -68,6 +70,10 @@ fun FrameWindowScope.MoniCopyMenuBar(
             Item(
                 text = stringResource(Res.string.open_source_licenses),
                 onClick = showOpenSourceLicenses,
+            )
+            Item(
+                text = stringResource(Res.string.see_whats_new),
+                onClick = showWhatsNew,
             )
         }
     }
