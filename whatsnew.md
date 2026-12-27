@@ -1,5 +1,8 @@
-- Fixed lost files when deleting orphaned files, if the destination contained the source or the source was missing or empty
-- A missing source folder is reported and no longer created again
-- Folders with similar names, such as Music and Music 2, can be used together
-- Fixed problems with starting again right after Cancel, and with pausing just before a copy ends
+- Fixed: in rare cases, deleting orphaned files removed too much
+- Fixed: in rare cases, files were copied to the target of a link. Links in the destination are now replaced
+- Fixed: copying from a whole drive or from a linked folder
+- Fixed: Pause and Cancel in rare cases
+- Files and folders that cannot be read are listed as issues
+- Ignored folders stay in the list while their drive is not connected
+- Better support for screen readers
 - Updated libraries and tools
