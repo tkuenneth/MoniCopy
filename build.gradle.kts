@@ -137,6 +137,7 @@ tasks.register<JavaExec>("prepareScreenshots") {
 compose.desktop {
     application {
         mainClass = "com.thomaskuenneth.monicopy.MainKt"
+        javaHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile.absolutePath
         jvmArgs("-Xms1g")
         buildTypes.release.proguard {
             optimize.set(false)
