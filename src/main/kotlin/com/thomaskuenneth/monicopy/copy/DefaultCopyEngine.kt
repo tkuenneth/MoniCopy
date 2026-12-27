@@ -28,11 +28,15 @@ import com.thomaskuenneth.monicopy.generated.resources.could_not_set_last_modifi
 import com.thomaskuenneth.monicopy.generated.resources.interruption_while_joining_threads
 import com.thomaskuenneth.monicopy.generated.resources.interruption_while_waiting_to_resume
 import com.thomaskuenneth.monicopy.generated.resources.not_a_directory
+import com.thomaskuenneth.monicopy.generated.resources.source_missing_or_empty
 import org.koin.core.annotation.Single
 import java.io.File
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
+import java.nio.file.DirectoryStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
 
 @Single
 class DefaultCopyEngine : CopyEngine, Pausable {
@@ -68,10 +72,11 @@ class DefaultCopyEngine : CopyEngine, Pausable {
     }
 
     override fun checkForPause() {
-        if (cancelled) throw CopyCancelledException()
         synchronized(lock) {
-            val state = copyStateProvider()
-            if (state == CopyState.COPY_PAUSED || state == CopyState.DELETE_PAUSED) {
+            while (true) {
+                val state = copyStateProvider()
+                if (cancelled || state == CopyState.IDLE) throw CopyCancelledException()
+                if (state != CopyState.COPY_PAUSED && state != CopyState.DELETE_PAUSED) return
                 try {
                     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
                     (lock as Object).wait()
@@ -266,7 +271,7 @@ class DefaultCopyEngine : CopyEngine, Pausable {
                 val children = folder.list()
                 if (children != null && children.isEmpty()) {
                     if (folder.absoluteFile != destDir.absoluteFile) {
-                        deletePath(folder)
+                        deleteWhileSourceIsAvailable(folder, sourceDir)
                     }
                 }
             }
@@ -286,10 +291,29 @@ class DefaultCopyEngine : CopyEngine, Pausable {
     ) {
         val name = relativePathUnder(destDir, destEntry)
         val sourceEntry = File(sourceDir, name)
-        if (Files.exists(sourceEntry.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.notExists(sourceEntry.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             return
         }
-        deletePath(destEntry)
+        deleteWhileSourceIsAvailable(destEntry, sourceDir)
+    }
+
+    private fun deleteWhileSourceIsAvailable(path: File, sourceDir: File) {
+        if (!hasEntries { Files.newDirectoryStream(sourceDir.toPath()) }) {
+            CopySessionReporter.log(
+                CopySessionReason.CouldNotDelete,
+                blockingGetString(Res.string.source_missing_or_empty, sourceDir.absolutePath),
+            )
+            throw CopyCancelledException()
+        }
+        deletePath(path)
+    }
+
+    internal fun hasEntries(openDirectory: () -> DirectoryStream<Path>): Boolean = try {
+        openDirectory().use { it.iterator().hasNext() }
+    } catch (_: IOException) {
+        false
+    } catch (_: DirectoryIteratorException) {
+        false
     }
 
     private fun deletePath(path: File) {

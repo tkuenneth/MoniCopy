@@ -15,6 +15,7 @@
  */
 package com.thomaskuenneth.monicopy.copy
 
+import com.thomaskuenneth.monicopy.DirectoryValidationIssue
 import com.thomaskuenneth.monicopy.createSubdirectory
 import com.thomaskuenneth.monicopy.temporaryDirectoryBasedFixture
 import de.infix.testBalloon.framework.core.TestCompartment
@@ -95,6 +96,132 @@ val CopyViewModelTests by testSuite(
             assertFalse(idle.orphanPhaseComplete)
             assertEquals(1, harness.engine.cancelCount)
             assertTrue(harness.engine.copyFinished.await(5, TimeUnit.SECONDS))
+        }
+
+        test("progress and the numbers of copied and skipped files reach the state") { harness ->
+            harness.engine.copyDecisions = listOf(true, false, true)
+
+            harness.viewModel.onActionButtonClick()
+
+            val finished = harness.awaitFinished()
+            assertEquals(2, finished.filesCopied)
+            assertEquals(1, finished.filesSkipped)
+            assertEquals(100, finished.copyProgressPercent)
+            assertEquals(100, finished.orphanProgressPercent)
+        }
+
+        test("a run starts with an empty list of issues") { harness ->
+            CopySessionReporter.begin()
+            CopySessionReporter.log(CopySessionReason.CouldNotCopy, "earlier run")
+
+            harness.viewModel.onActionButtonClick()
+            harness.awaitFinished()
+
+            assertFalse(CopySessionReporter.hasContent)
+        }
+
+        test("a new run starts only after the cancelled one has ended") { harness ->
+            harness.engine.blockCopy = true
+            harness.engine.stopsOnCancel = false
+            harness.viewModel.onActionButtonClick()
+            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+            harness.viewModel.cancelOperation()
+
+            harness.viewModel.onActionButtonClick()
+            assertFalse(harness.engine.copyStarts.tryAcquire(500, TimeUnit.MILLISECONDS))
+
+            harness.engine.releaseCopy()
+            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+            harness.awaitFinished()
+            assertEquals(listOf("copy", "copy", "deleteOrphans"), harness.engine.calls)
+        }
+
+        test("a third run also waits for the first one when the second was cancelled early") { harness ->
+            harness.engine.blockCopy = true
+            harness.engine.stopsOnCancel = false
+            harness.viewModel.onActionButtonClick()
+            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+            repeat(2) {
+                harness.viewModel.cancelOperation()
+                harness.viewModel.onActionButtonClick()
+            }
+
+            assertFalse(harness.engine.copyStarts.tryAcquire(500, TimeUnit.MILLISECONDS))
+
+            harness.engine.releaseCopy()
+            harness.awaitFinished()
+            assertEquals(listOf("copy", "copy", "deleteOrphans"), harness.engine.calls)
+        }
+
+        test("a cancelled run stays cancelled when a new one is started") { harness ->
+            harness.engine.blockCopy = true
+            harness.engine.stopsOnCancel = false
+            harness.viewModel.onActionButtonClick()
+            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+            assertEquals(CopyState.COPYING, harness.engine.copyStateProvider())
+            harness.viewModel.cancelOperation()
+
+            harness.viewModel.onActionButtonClick()
+
+            assertEquals(CopyState.COPYING, harness.viewModel.uiState.value.copyState)
+            assertEquals(CopyState.IDLE, harness.engine.copyStateProvider())
+            assertNotNull(harness.engine.firstOnCounts).invoke(7, 3)
+            assertNull(harness.viewModel.uiState.value.fileCount)
+            harness.engine.releaseCopy()
+            harness.awaitFinished()
+        }
+
+        test("a copy that ends while paused goes on after Continue") { harness ->
+            harness.engine.blockCopy = true
+            harness.viewModel.onActionButtonClick()
+            assertTrue(harness.engine.copyEntered.await(5, TimeUnit.SECONDS))
+            harness.viewModel.onActionButtonClick()
+            harness.engine.releaseCopy()
+            withTimeout(5.seconds) { harness.viewModel.uiState.first { it.copyPhaseComplete } }
+            assertEquals(CopyState.COPY_PAUSED, harness.viewModel.uiState.value.copyState)
+            assertEquals(listOf("copy"), harness.engine.calls)
+
+            harness.viewModel.onActionButtonClick()
+
+            harness.awaitFinished()
+            assertEquals(listOf("copy", "deleteOrphans"), harness.engine.calls)
+        }
+
+        test("Start copies nothing and reports it when the source has disappeared") { harness ->
+            assertTrue(harness.directory.resolve("source").toFile().delete())
+
+            harness.viewModel.onActionButtonClick()
+
+            harness.awaitIssue(DirectoryValidationIssue.CannotRead)
+            assertEquals(CopyState.IDLE, harness.viewModel.uiState.value.copyState)
+            assertTrue(harness.engine.calls.isEmpty())
+        }
+
+        test("a source that is back can be used after the next check") { harness ->
+            val source = harness.directory.resolve("source").toFile()
+            assertTrue(source.delete())
+            harness.viewModel.recheckDirectories()
+            harness.awaitIssue(DirectoryValidationIssue.CannotRead)
+
+            assertTrue(source.mkdir())
+            harness.viewModel.recheckDirectories()
+
+            harness.awaitIssue(null)
+        }
+
+        test("a missing source is not created again") { defaultHarness ->
+            val missing = defaultHarness.directory.resolve("renamed-away").toFile()
+
+            val harness = CopyViewModelHarness(
+                directory = defaultHarness.directory,
+                preferences = defaultHarness.preferences.copy(sourceDir = missing.absolutePath),
+            )
+
+            assertFalse(missing.exists())
+            assertEquals(
+                DirectoryValidationIssue.CannotRead,
+                harness.viewModel.uiState.value.directoryValidation.issue,
+            )
         }
 
         test("pause and continue during copy") { harness ->
@@ -234,7 +361,7 @@ val CopyViewModelTests by testSuite(
                     assertTrue(harness.engine.calls.isEmpty())
                 }
 
-                test("a cleared directory can be selected again and is created if missing") { harness ->
+                test("a cleared directory can be selected again and only a missing destination is created") { harness ->
                     harness.viewModel.clearDirectory(role)
                     val picked = harness.directory.resolve("reselected-$role").toFile().absolutePath
                     harness.directoryChooser.enqueue(picked)
@@ -243,7 +370,11 @@ val CopyViewModelTests by testSuite(
 
                     assertEquals(picked, harness.viewModel.uiState.value.directory(role))
                     assertEquals(listOf(null, picked), harness.repository.savedDirectories(role))
-                    assertTrue(File(picked).isDirectory)
+                    assertEquals(role == DirectoryRole.Destination, File(picked).isDirectory)
+                    assertEquals(
+                        DirectoryValidationIssue.CannotRead.takeIf { role == DirectoryRole.Source },
+                        harness.viewModel.uiState.value.directoryValidation.issue,
+                    )
                 }
 
                 test("the history starts with the saved directory") { harness ->
@@ -347,6 +478,11 @@ private fun CopyViewModelHarness.withHistory(role: DirectoryRole, history: List<
 private suspend fun CopyViewModelHarness.awaitFinished(): CopyUiState =
     withTimeout(5.seconds) {
         viewModel.uiState.first { it.copyState == CopyState.FINISHED }
+    }
+
+private suspend fun CopyViewModelHarness.awaitIssue(issue: DirectoryValidationIssue?): CopyUiState =
+    withTimeout(5.seconds) {
+        viewModel.uiState.first { it.directoryValidation.issue == issue }
     }
 
 private fun TestSuiteScope.copyViewModelHarnessFixture(): TestFixture<CopyViewModelHarness> =

@@ -1,7 +1,5 @@
-- Window size, position and state are remembered between launches
-- Source and destination folders can be cleared with a button inside their field
-- Recently used folders appear as chips below each folder field
-- Tooltips and screen reader labels for folder fields, clear buttons and chips
-- A divider separates the content from the button bar
-- Panes scroll edge to edge and the window has a minimum size
+- Fixed lost files when deleting orphaned files, if the destination contained the source or the source was missing or empty
+- A missing source folder is reported and no longer created again
+- Folders with similar names, such as Music and Music 2, can be used together
+- Fixed problems with starting again right after Cancel, and with pausing just before a copy ends
 - Updated libraries and tools

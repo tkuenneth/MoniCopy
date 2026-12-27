@@ -50,6 +50,9 @@ public class FileCopier {
                     num = buflen;
                 }
                 num = in.read(buffer, 0, (int) num);
+                if (num < 0) {
+                    return false;
+                }
                 out.write(buffer, 0, (int) num);
                 read += num;
             }

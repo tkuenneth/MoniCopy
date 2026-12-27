@@ -17,18 +17,27 @@ package com.thomaskuenneth.monicopy.copy
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.thomaskuenneth.monicopy.DirectoryValidationResult
 import com.thomaskuenneth.monicopy.blockingGetString
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.add_ignored_directory
 import com.thomaskuenneth.monicopy.platform.DirectoryChooser
-import com.thomaskuenneth.monicopy.prepareDirectories
+import com.thomaskuenneth.monicopy.prepareDestination
+import com.thomaskuenneth.monicopy.validateDirectories
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.KoinViewModel
 
 enum class CopyState {
@@ -39,6 +48,7 @@ data class CopyUiState(
     val copyState: CopyState = CopyState.IDLE,
     val sourceDir: String? = null,
     val destDir: String? = null,
+    val directoryValidation: DirectoryValidationResult = DirectoryValidationResult(canProceed = false),
     val ignores: List<File> = emptyList(),
     val histories: Map<DirectoryRole, List<String>> = emptyMap(),
     val selectedIgnores: Set<File> = emptySet(),
@@ -84,6 +94,9 @@ data class CopyUiState(
     fun withHistory(role: DirectoryRole, paths: List<String>): CopyUiState =
         copy(histories = histories + (role to paths))
 
+    fun withCopyDecision(copied: Boolean): CopyUiState =
+        if (copied) copy(filesCopied = filesCopied + 1) else copy(filesSkipped = filesSkipped + 1)
+
     fun withClearedOperationUi(copyState: CopyState): CopyUiState = copy(
         copyState = copyState,
         copyProgressPercent = null,
@@ -104,13 +117,15 @@ class CopyViewModel(
     private val directoryChooser: DirectoryChooser,
 ) : ViewModel() {
 
+    private val oneRunAtATime = Mutex()
+    private var run: Job? = null
     private val _uiState = MutableStateFlow(CopyUiState())
     val uiState: StateFlow<CopyUiState> = _uiState.asStateFlow()
 
     init {
-        engine.copyStateProvider = { _uiState.value.copyState }
         loadPreferences()
-        maybePrepareDirectories()
+        maybePrepareDestination()
+        checkDirectories()
     }
 
     override fun onCleared() {
@@ -179,9 +194,14 @@ class CopyViewModel(
         updateDirectory(role, null)
     }
 
+    fun recheckDirectories() {
+        viewModelScope.launch(Dispatchers.IO) { checkDirectories() }
+    }
+
     fun cancelOperation() {
         when (_uiState.value.copyState) {
             CopyState.COPYING, CopyState.COPY_PAUSED, CopyState.DELETING, CopyState.DELETE_PAUSED -> {
+                run?.cancel()
                 mutate { it.withClearedOperationUi(CopyState.IDLE) }
                 engine.cancel()
             }
@@ -192,24 +212,12 @@ class CopyViewModel(
     fun onActionButtonClick() {
         when (_uiState.value.copyState) {
             CopyState.IDLE -> {
-                val from = _uiState.value.sourceDir ?: return
-                val to = _uiState.value.destDir ?: return
-                CopySessionReporter.begin()
+                val settings = _uiState.value
+                val from = settings.sourceDir ?: return
+                val to = settings.destDir ?: return
                 mutate { it.withClearedOperationUi(CopyState.COPYING) }
-                viewModelScope.launch(Dispatchers.Default) {
-                    val ignores = _uiState.value.ignores.map { it.absolutePath }
-                    engine.copy(
-                        from,
-                        to,
-                        ignores,
-                        ::onCopyProgress,
-                        ::onCounts,
-                        ::onCopyDecision,
-                        _uiState.value.preserveSymbolicLinks,
-                    )
-                    if (_uiState.value.copyState == CopyState.IDLE) return@launch
-                    mutate { it.copy(copyPhaseComplete = true) }
-                    nextStep()
+                run = viewModelScope.launch(Dispatchers.Default) {
+                    oneRunAtATime.withLock { copyAndDeleteOrphans(from, to, settings) }
                 }
             }
             CopyState.COPYING -> {
@@ -257,85 +265,65 @@ class CopyViewModel(
             DirectoryRole.Destination -> repository.saveDestDir(path)
         }
         mutate { it.withDirectory(role, path) }
-        maybePrepareDirectories()
+        maybePrepareDestination()
+        checkDirectories()
     }
 
-    private fun maybePrepareDirectories() {
+    private fun checkDirectories() {
+        mutate { it.copy(directoryValidation = validateDirectories(it.sourceDir, it.destDir)) }
+    }
+
+    private fun maybePrepareDestination() {
         val state = _uiState.value
         if (state.sourceDir != null && state.destDir != null) {
-            prepareDirectories(state.sourceDir, state.destDir)
+            prepareDestination(state.destDir)
         }
     }
 
-    private fun onCopyProgress(percent: Int) {
-        mutate { it.copy(copyProgressPercent = percent) }
-    }
-
-    private fun onOrphanProgress(percent: Int) {
-        mutate { it.copy(orphanProgressPercent = percent) }
-    }
-
-    private fun onCounts(fileCount: Long, subfolderCount: Long) {
-        mutate { it.copy(fileCount = fileCount, subfolderCount = subfolderCount) }
-    }
-
-    private fun onCopyDecision(copied: Boolean) {
-        mutate { state ->
-            if (copied) {
-                state.copy(filesCopied = state.filesCopied + 1)
-            } else {
-                state.copy(filesSkipped = state.filesSkipped + 1)
-            }
+    private suspend fun copyAndDeleteOrphans(from: String, to: String, settings: CopyUiState) {
+        val job = currentCoroutineContext().job
+        val validation = validateDirectories(from, to)
+        if (!validation.canProceed) {
+            job.mutate { it.withClearedOperationUi(CopyState.IDLE).copy(directoryValidation = validation) }
+            return
         }
+        val ignores = settings.ignores.map { it.absolutePath }
+        CopySessionReporter.begin()
+        engine.copyStateProvider = { if (job.isActive) _uiState.value.copyState else CopyState.IDLE }
+        engine.copy(
+            from,
+            to,
+            ignores,
+            onProgress = { percent -> job.mutate { it.copy(copyProgressPercent = percent) } },
+            onCounts = { files, subfolders ->
+                job.mutate { it.copy(fileCount = files, subfolderCount = subfolders) }
+            },
+            onCopyDecision = { copied -> job.mutate { it.withCopyDecision(copied) } },
+            preserveSymbolicLinks = settings.preserveSymbolicLinks,
+        )
+        job.mutate { it.copy(copyPhaseComplete = true) }
+        if (settings.deleteOrphans) {
+            job.moveTo(CopyState.DELETING)
+            engine.deleteOrphans(
+                from,
+                to,
+                ignores,
+                onProgress = { percent -> job.mutate { it.copy(orphanProgressPercent = percent) } },
+            )
+            job.mutate { it.copy(orphanPhaseComplete = true) }
+        }
+        job.moveTo(CopyState.FINISHED)
     }
 
-    private fun nextStep() {
-        if (_uiState.value.copyState == CopyState.IDLE) return
-        when (_uiState.value.copyState) {
-            CopyState.COPYING -> {
-                if (_uiState.value.deleteOrphans) {
-                    val from = _uiState.value.sourceDir ?: return
-                    val to = _uiState.value.destDir ?: return
-                    var shouldDelete = false
-                    mutate { state ->
-                        if (state.copyState == CopyState.IDLE) state
-                        else {
-                            shouldDelete = true
-                            state.copy(
-                                copyState = CopyState.DELETING,
-                                orphanProgressPercent = null,
-                                orphanPhaseComplete = false,
-                            )
-                        }
-                    }
-                    if (!shouldDelete) return
-                    viewModelScope.launch(Dispatchers.Default) {
-                        val ignores = _uiState.value.ignores.map { it.absolutePath }
-                        engine.deleteOrphans(
-                            from,
-                            to,
-                            ignores,
-                            ::onOrphanProgress,
-                        )
-                        if (_uiState.value.copyState == CopyState.IDLE) return@launch
-                        mutate { it.copy(orphanPhaseComplete = true) }
-                        nextStep()
-                    }
-                } else {
-                    mutate { state ->
-                        if (state.copyState == CopyState.IDLE) state
-                        else state.copy(copyState = CopyState.FINISHED)
-                    }
-                }
-            }
-            CopyState.DELETING -> {
-                mutate { state ->
-                    if (state.copyState == CopyState.IDLE) state
-                    else state.copy(copyState = CopyState.FINISHED)
-                }
-            }
-            else -> Unit
-        }
+    private suspend fun Job.moveTo(next: CopyState) {
+        do {
+            val current = _uiState.first { !it.isPaused }
+            ensureActive()
+        } while (!_uiState.compareAndSet(current, current.copy(copyState = next)))
+    }
+
+    private fun Job.mutate(transform: (CopyUiState) -> CopyUiState) {
+        _uiState.update { if (isActive) transform(it) else it }
     }
 
     private fun mutate(transform: (CopyUiState) -> CopyUiState) {

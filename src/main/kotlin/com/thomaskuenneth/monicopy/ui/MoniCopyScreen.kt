@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.thomaskuenneth.monicopy.DirectoryValidationResult
 import com.thomaskuenneth.monicopy.NavigationState
 import com.thomaskuenneth.monicopy.copy.CopyState
@@ -43,7 +45,9 @@ fun MoniCopyScreen(
     navigationState: NavigationState,
     modifier: Modifier = Modifier,
 ) {
-    val validation = rememberDirectoryValidation(uiState.sourceDir, uiState.destDir)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.recheckDirectories()
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
     ) { paddingValues ->
@@ -92,7 +96,7 @@ fun MoniCopyScreen(
                         ActionBarState.Setup -> {
                             PrimaryActionButton(
                                 copyState = CopyState.IDLE,
-                                validation = validation,
+                                validation = uiState.directoryValidation,
                                 onClick = viewModel::onActionButtonClick,
                             )
                         }
@@ -103,7 +107,7 @@ fun MoniCopyScreen(
                             }
                             PrimaryActionButton(
                                 copyState = uiState.copyState.toInProgressCopyState(),
-                                validation = validation,
+                                validation = uiState.directoryValidation,
                                 onClick = viewModel::onActionButtonClick,
                             )
                         }
@@ -111,7 +115,7 @@ fun MoniCopyScreen(
                         ActionBarState.Finished -> {
                             PrimaryActionButton(
                                 copyState = CopyState.FINISHED,
-                                validation = validation,
+                                validation = uiState.directoryValidation,
                                 onClick = viewModel::onActionButtonClick,
                             )
                         }

@@ -56,7 +56,6 @@ dependencies {
     implementation(libs.compose.adaptive)
     implementation(libs.compose.adaptive.layout)
     implementation(libs.compose.adaptive.navigation)
-    implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.aboutlibraries.compose.m3)
     testImplementation(libs.testballoon.framework.core)

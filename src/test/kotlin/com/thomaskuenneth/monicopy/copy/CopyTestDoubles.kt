@@ -17,6 +17,7 @@ package com.thomaskuenneth.monicopy.copy
 
 import com.thomaskuenneth.monicopy.platform.DirectoryChooser
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 
 internal class RecordingCopyRepository(
     private val preferences: CopyPreferences,
@@ -62,15 +63,20 @@ internal class RecordingCopyRepository(
 internal class ControllableCopyEngine : CopyEngine {
     val calls = mutableListOf<String>()
     val copyEntered = CountDownLatch(1)
+    val copyStarts = Semaphore(0)
     val copyFinished = CountDownLatch(1)
     val deleteEntered = CountDownLatch(1)
     private val copyGate = CountDownLatch(1)
     private val deleteGate = CountDownLatch(1)
     var blockCopy = false
+    var stopsOnCancel = true
+    var copyDecisions = emptyList<Boolean>()
     var blockDelete = false
     var resumeCount = 0
     var cancelCount = 0
     var lastPreserveSymbolicLinks: Boolean? = null
+    @Volatile
+    var firstOnCounts: ((fileCount: Long, subfolderCount: Long) -> Unit)? = null
 
     override var copyStateProvider: () -> CopyState = { CopyState.IDLE }
 
@@ -80,8 +86,10 @@ internal class ControllableCopyEngine : CopyEngine {
 
     override fun cancel() {
         cancelCount++
-        copyGate.countDown()
-        deleteGate.countDown()
+        if (stopsOnCancel) {
+            copyGate.countDown()
+            deleteGate.countDown()
+        }
     }
 
     override fun copy(
@@ -90,6 +98,7 @@ internal class ControllableCopyEngine : CopyEngine {
         ignores: List<String>,
     ) {
         copyEntered.countDown()
+        copyStarts.release()
         if (blockCopy) {
             copyGate.await()
         }
@@ -107,7 +116,10 @@ internal class ControllableCopyEngine : CopyEngine {
         preserveSymbolicLinks: Boolean,
     ) {
         lastPreserveSymbolicLinks = preserveSymbolicLinks
+        if (firstOnCounts == null) firstOnCounts = onCounts
         copy(fromPath, toPath, ignores)
+        copyDecisions.forEach(onCopyDecision)
+        onProgress(100)
     }
 
     override fun deleteOrphans(
@@ -120,6 +132,16 @@ internal class ControllableCopyEngine : CopyEngine {
             deleteGate.await()
         }
         calls += "deleteOrphans"
+    }
+
+    override fun deleteOrphans(
+        sourcePath: String,
+        destPath: String,
+        ignores: List<String>,
+        onProgress: (Int) -> Unit,
+    ) {
+        deleteOrphans(sourcePath, destPath, ignores)
+        onProgress(100)
     }
 
     fun releaseCopy() {

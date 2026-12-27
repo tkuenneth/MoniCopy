@@ -16,7 +16,6 @@
 package com.thomaskuenneth.monicopy.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import com.thomaskuenneth.monicopy.DirectoryValidationIssue
 import com.thomaskuenneth.monicopy.DirectoryValidationResult
 import com.thomaskuenneth.monicopy.copy.CopyState
@@ -28,12 +27,7 @@ import com.thomaskuenneth.monicopy.generated.resources.finish
 import com.thomaskuenneth.monicopy.generated.resources.no_overlap
 import com.thomaskuenneth.monicopy.generated.resources.pause
 import com.thomaskuenneth.monicopy.generated.resources.start
-import com.thomaskuenneth.monicopy.validateDirectories
 import org.jetbrains.compose.resources.stringResource
-
-@Composable
-fun rememberDirectoryValidation(sourceDir: String?, destDir: String?): DirectoryValidationResult =
-    remember(sourceDir, destDir) { validateDirectories(sourceDir, destDir) }
 
 @Composable
 fun DirectoryValidationResult.warningMessage(): String = when (issue) {

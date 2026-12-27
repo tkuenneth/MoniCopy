@@ -150,8 +150,7 @@ private fun DirectoriesPane(
     showIgnoredDirectoriesButton: Boolean,
     onShowIgnoredDirectories: () -> Unit,
 ) {
-    val validation = rememberDirectoryValidation(uiState.sourceDir, uiState.destDir)
-    val warning = validation.warningMessage()
+    val warning = uiState.directoryValidation.warningMessage()
     Column(
         modifier = Modifier
             .fillMaxSize()

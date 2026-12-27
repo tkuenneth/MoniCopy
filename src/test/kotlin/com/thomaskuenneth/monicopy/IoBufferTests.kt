@@ -19,6 +19,7 @@ package com.thomaskuenneth.monicopy
 
 import de.infix.testBalloon.framework.core.TestCompartment
 import de.infix.testBalloon.framework.core.testSuite
+import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -77,6 +78,15 @@ val IoBufferTests by testSuite(
             assertEquals(size, md5.lengthOfFile)
             assertFalse(md5.canReadFromBuffer())
             assertEquals(expectedMd5HexOfZeros(size), checksum)
+        }
+
+        test("FileCopier reports a file that got shorter while it was copied") { directory ->
+            val path = directory.resolve("shrinking.bin").also { it.writeBytes(ByteArray(TestIoSizes.small)) }
+            val shrinking = object : File(path.toString()) {
+                override fun length(): Long = super.length() + 1
+            }
+
+            assertFalse(FileCopier().copy(shrinking, directory.resolve("copy.bin").toFile()))
         }
 
         test("FileCopier copies from a buffer using a long length") { directory ->

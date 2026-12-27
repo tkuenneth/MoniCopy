@@ -10,6 +10,7 @@
     <string name="could_not_copy">Could not copy %1$s: %2$s</string>
     <string name="could_not_delete">Could not delete %1$s (%2$s)</string>
     <string name="not_a_directory">%1$s is not a directory</string>
+    <string name="source_missing_or_empty">Stopped deleting orphaned files because the source folder %1$s is missing or empty</string>
     <string name="interruption_while_waiting_to_resume">Interrupted while waiting to resume</string>
     <string name="interruption_while_joining_threads">Interrupted while comparing files</string>
     <string name="could_not_set_last_modified">Could not set last modified on %1$s</string>
@@ -21,7 +22,7 @@
     <string name="recent_destination_folders">Recent destination folders</string>
     <string name="delete_orphaned_files">Delete orphaned files and folders</string>
     <string name="preserve_symbolic_links">Preserve symbolic links</string>
-    <string name="no_overlap">The source folder must not contain the destination</string>
+    <string name="no_overlap">The source and destination folders must not contain each other</string>
     <string name="cannot_read">Cannot read from source</string>
     <string name="cannot_write">Cannot write to destination</string>
     <string name="number_of_files_and_directories">%1$d files in %2$d folders</string>

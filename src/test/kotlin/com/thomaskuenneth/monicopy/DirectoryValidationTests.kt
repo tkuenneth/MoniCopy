@@ -16,6 +16,8 @@
 package com.thomaskuenneth.monicopy
 
 import de.infix.testBalloon.framework.core.testSuite
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -54,6 +56,66 @@ val DirectoryValidationTests by testSuite {
             assertFalse(result.canProceed)
         }
 
+        test("source nested under dest is reported as Overlap") { directory ->
+            val source = directory.createSubdirectory("nested-source")
+            val dest = directory.toFile().absolutePath
+
+            val result = validateDirectories(source, dest)
+
+            assertEquals(DirectoryValidationIssue.Overlap, result.issue)
+            assertFalse(result.canProceed)
+        }
+
+        test("the same directory as source and dest is reported as Overlap") { directory ->
+            val source = directory.createSubdirectory("same")
+
+            assertEquals(DirectoryValidationIssue.Overlap, validateDirectories(source, source).issue)
+        }
+
+        test("a symbolic link to a directory inside dest is reported as Overlap") { directory ->
+            val dest = directory.createSubdirectory("dest")
+            val nested = directory.resolve("dest").createSubdirectory("nested")
+            val link = Files.createSymbolicLink(directory.resolve("link"), Path.of(nested))
+
+            assertEquals(DirectoryValidationIssue.Overlap, validateDirectories(link.toString(), dest).issue)
+        }
+
+        test("directories whose names only start alike can proceed") { directory ->
+            val source = directory.createSubdirectory("Music")
+            val dest = directory.createSubdirectory("Music 2")
+
+            assertTrue(validateDirectories(source, dest).canProceed)
+            assertTrue(validateDirectories(dest, source).canProceed)
+        }
+
+        test("a file as source is reported as CannotRead") { directory ->
+            val source = Files.createFile(directory.resolve("file.txt")).toString()
+            val dest = directory.createSubdirectory("dest")
+
+            assertEquals(DirectoryValidationIssue.CannotRead, validateDirectories(source, dest).issue)
+        }
+
+        test("a file as destination is reported as CannotWrite") { directory ->
+            val source = directory.createSubdirectory("source")
+            val dest = Files.createFile(directory.resolve("file.txt")).toString()
+
+            assertEquals(DirectoryValidationIssue.CannotWrite, validateDirectories(source, dest).issue)
+        }
+
+        test("a source that vanishes while the directories are compared is reported as CannotRead") { directory ->
+            val vanished = directory.resolve("vanished").toFile()
+            val dest = directory.resolve("dest").createDirectories().toFile()
+
+            assertEquals(DirectoryValidationIssue.CannotRead, findOverlap(vanished, dest))
+        }
+
+        test("a destination that vanishes while the directories are compared is reported as CannotWrite") { directory ->
+            val source = directory.resolve("source").createDirectories().toFile()
+            val vanished = directory.resolve("vanished").toFile()
+
+            assertEquals(DirectoryValidationIssue.CannotWrite, findOverlap(source, vanished))
+        }
+
         test("unreadable source is reported as CannotRead") { directory ->
             val missingSource = directory.resolve("missing-source").toFile().absolutePath
             val dest = directory.createSubdirectory("dest")
@@ -84,15 +146,12 @@ val DirectoryValidationTests by testSuite {
             assertTrue(result.canProceed)
         }
 
-        test("prepareDirectories creates missing source and destination") { directory ->
-            val source = directory.resolve("to-create-source")
+        test("prepareDestination creates a missing destination") { directory ->
             val dest = directory.resolve("to-create-dest")
-            assertFalse(source.exists())
             assertFalse(dest.exists())
 
-            prepareDirectories(source.toString(), dest.toString())
+            prepareDestination(dest.toString())
 
-            assertTrue(source.isDirectory())
             assertTrue(dest.isDirectory())
         }
     }

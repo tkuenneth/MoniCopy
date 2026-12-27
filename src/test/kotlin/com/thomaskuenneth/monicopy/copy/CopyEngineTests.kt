@@ -18,9 +18,14 @@
 package com.thomaskuenneth.monicopy.copy
 
 import com.thomaskuenneth.monicopy.TestIoSizes
+import com.thomaskuenneth.monicopy.generated.resources.Res
+import com.thomaskuenneth.monicopy.generated.resources.source_missing_or_empty
 import com.thomaskuenneth.monicopy.temporaryDirectoryFixture
 import de.infix.testBalloon.framework.core.TestCompartment
 import de.infix.testBalloon.framework.core.testSuite
+import java.io.IOException
+import java.nio.file.DirectoryIteratorException
+import java.nio.file.DirectoryStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -41,6 +46,9 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.jetbrains.compose.resources.getString
+
+private const val ORPHANS_BEFORE_UNPLUGGING = 20
 
 val CopyEngineTests by testSuite(
     compartment = { TestCompartment.Sequential },
@@ -138,8 +146,101 @@ val CopyEngineTests by testSuite(
             assertTrue(ws.source.resolve("keep.txt").isRegularFile())
         }
 
+        test("no orphans are deleted when the source is missing") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val backup = ws.dest.resolve("backup.txt").also { it.writeBytes(byteArrayOf(9)) }
+            Files.delete(ws.source)
+            CopySessionReporter.begin()
+
+            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+
+            assertTrue(backup.isRegularFile())
+            val issues = CopySessionReporter.snapshot().getValue(CopySessionReason.CouldNotDelete).values
+            assertEquals(
+                listOf(getString(Res.string.source_missing_or_empty, ws.source.toFile().absolutePath)),
+                issues.toList(),
+            )
+        }
+
+        test("an empty destination directory is kept when the source is missing") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val emptyDir = ws.dest.resolve("empty").also { it.createDirectories() }
+            Files.delete(ws.source)
+
+            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+
+            assertTrue(emptyDir.exists())
+        }
+
+        test("a run whose state is already IDLE deletes nothing") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
+            val orphan = ws.dest.resolve("orphan.txt").also { it.writeBytes(byteArrayOf(9)) }
+            ws.engine.copyStateProvider = { CopyState.IDLE }
+
+            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+
+            assertTrue(orphan.isRegularFile())
+        }
+
+        test("no orphans are deleted when the source is empty") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val backup = ws.dest.resolve("backup.txt").also { it.writeBytes(byteArrayOf(9)) }
+
+            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+
+            assertTrue(backup.isRegularFile())
+        }
+
+        test("deleting orphans stops when the source disappears on the way") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
+            repeat(ORPHANS_BEFORE_UNPLUGGING) { ws.dest.resolve("orphan-$it.txt").writeBytes(byteArrayOf(9)) }
+            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList(), onProgress = { percent ->
+                if (percent > 0 && ws.source.exists()) {
+                    Files.move(ws.source, ws.root.resolve("unplugged"))
+                }
+            })
+
+            val remaining = ws.dest.toFile().list().orEmpty().size
+            assertTrue(remaining in 1..<ORPHANS_BEFORE_UNPLUGGING, "$remaining files are left")
+        }
+
+        test("a source that fails while it is read counts as having no entries") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val failing = object : DirectoryStream<Path> {
+                override fun iterator(): MutableIterator<Path> = object : MutableIterator<Path> {
+                    override fun hasNext(): Boolean = throw DirectoryIteratorException(IOException("unplugged"))
+                    override fun next(): Path = throw NoSuchElementException()
+                    override fun remove() = throw UnsupportedOperationException()
+                }
+
+                override fun close() = Unit
+            }
+
+            assertFalse(ws.engine.hasEntries { failing })
+        }
+
+        test("a file is kept when its source directory cannot be read") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val locked = ws.source.resolve("locked").also { it.createDirectories() }
+            locked.resolve("file.txt").writeBytes(byteArrayOf(1))
+            val backup = ws.dest.resolve("locked").also { it.createDirectories() }.resolve("file.txt")
+            backup.writeBytes(byteArrayOf(1))
+            val isLocked = locked.toFile().setExecutable(false)
+            try {
+                if (isLocked && !Files.exists(locked.resolve("file.txt"))) {
+                    ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+                    assertTrue(backup.isRegularFile())
+                }
+            } finally {
+                locked.toFile().setExecutable(true)
+            }
+        }
+
         test("destination root is not deleted when it becomes empty") { directory ->
             val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("only-in-source.txt").writeBytes(byteArrayOf(1))
             ws.dest.resolve("orphan.txt").writeBytes(byteArrayOf(9))
             val orphanDir = ws.dest.resolve("empty-orphan").also { it.createDirectories() }
             orphanDir.resolve("nested").createDirectories()
@@ -661,6 +762,27 @@ val CopyEngineTests by testSuite(
                 state.set(CopyState.COPYING)
                 ws.engine.resume()
             }
+        }
+
+        test("a paused run keeps waiting when it is woken without Continue") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val state = AtomicReference(CopyState.COPY_PAUSED)
+            ws.engine.copyStateProvider = { state.get() }
+            val done = CountDownLatch(1)
+            val worker = thread(name = "pause-wake-test", isDaemon = true) {
+                ws.engine.checkForPause()
+                done.countDown()
+            }
+
+            try {
+                assertTrue(awaitThreadState(worker, Thread.State.WAITING))
+                ws.engine.resume()
+                assertFalse(done.await(300, TimeUnit.MILLISECONDS))
+            } finally {
+                state.set(CopyState.COPYING)
+                ws.engine.resume()
+            }
+            assertTrue(done.await(30, TimeUnit.SECONDS))
         }
 
         test("cancel while paused stops copying") { directory ->

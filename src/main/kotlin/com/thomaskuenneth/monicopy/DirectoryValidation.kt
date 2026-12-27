@@ -16,6 +16,8 @@
 package com.thomaskuenneth.monicopy
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 
 enum class DirectoryValidationIssue {
     CannotRead, CannotWrite, Overlap,
@@ -32,15 +34,23 @@ fun validateDirectories(sourcePath: String?, destPath: String?): DirectoryValida
     }
     val from = File(sourcePath)
     val to = File(destPath)
-    return when {
-        !from.canRead() -> DirectoryValidationResult(issue = DirectoryValidationIssue.CannotRead)
-        !to.canWrite() -> DirectoryValidationResult(issue = DirectoryValidationIssue.CannotWrite)
-        to.absolutePath.contains(from.absolutePath) -> DirectoryValidationResult(issue = DirectoryValidationIssue.Overlap)
-        else -> DirectoryValidationResult()
+    val issue = when {
+        !from.isDirectory || !from.canRead() -> DirectoryValidationIssue.CannotRead
+        !to.isDirectory || !to.canWrite() -> DirectoryValidationIssue.CannotWrite
+        else -> findOverlap(from, to)
     }
+    return DirectoryValidationResult(issue)
 }
 
-fun prepareDirectories(sourcePath: String, destPath: String) {
-    File(sourcePath).mkdirs()
+internal fun findOverlap(from: File, to: File): DirectoryValidationIssue? = try {
+    DirectoryValidationIssue.Overlap.takeIf { from.isSameOrInside(to) || to.isSameOrInside(from) }
+} catch (_: IOException) {
+    if (from.isDirectory) DirectoryValidationIssue.CannotWrite else DirectoryValidationIssue.CannotRead
+}
+
+fun prepareDestination(destPath: String) {
     File(destPath).mkdirs()
 }
+
+private fun File.isSameOrInside(other: File): Boolean =
+    generateSequence(canonicalFile) { it.parentFile }.any { Files.isSameFile(it.toPath(), other.toPath()) }

@@ -27,6 +27,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
@@ -49,15 +51,20 @@ import com.thomaskuenneth.monicopy.copy.CopyPreferences
 import com.thomaskuenneth.monicopy.copy.CopyViewModel
 import com.thomaskuenneth.monicopy.copy.RecordingCopyRepository
 import com.thomaskuenneth.monicopy.copy.ScriptedDirectoryChooser
+import com.thomaskuenneth.monicopy.createSubdirectory
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.add_ignore
+import com.thomaskuenneth.monicopy.generated.resources.cannot_read
 import com.thomaskuenneth.monicopy.generated.resources.copy_all_files_and_folders_inside
 import com.thomaskuenneth.monicopy.generated.resources.delete_orphaned_files
 import com.thomaskuenneth.monicopy.generated.resources.ignored_directories
 import com.thomaskuenneth.monicopy.generated.resources.start
+import com.thomaskuenneth.monicopy.temporaryDirectoryFixture
 import de.infix.testBalloon.framework.core.TestCompartment
 import de.infix.testBalloon.framework.core.testSuite
+import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.jetbrains.compose.resources.getString
 
 val MoniCopyScreenTests by testSuite(compartment = { TestCompartment.RealTime }) {
@@ -131,10 +138,29 @@ val MoniCopyScreenTests by testSuite(compartment = { TestCompartment.RealTime })
             )
         }
     }
+
+    temporaryDirectoryFixture().asParameterForEach {
+        test("a source that disappeared is reported when the window becomes active") { directory ->
+            val source = directory.createSubdirectory("source")
+            val warning = getString(Res.string.cannot_read)
+
+            moniCopyScreenTest(
+                preferences = CopyPreferences(
+                    sourceDir = source,
+                    destDir = directory.createSubdirectory("dest"),
+                ),
+                beforeContent = { assertTrue(File(source).delete()) },
+            ) {
+                waitUntilAtLeastOneExists(hasText(warning), WARNING_TIMEOUT_MILLIS)
+                onNodeWithText(labels.start).assertIsNotEnabled()
+            }
+        }
+    }
 }
 
 private const val SCROLL_DISTANCE = 100_000f
 private const val SETTLE_MILLIS = 2_000L
+private const val WARNING_TIMEOUT_MILLIS = 5_000L
 private val MINIMUM_WINDOW = DpSize(
     WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND.dp,
     WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp,
@@ -162,7 +188,12 @@ private class MoniCopyScreenScope(
         onNode(hasScrollToIndexAction() and hasAnyAncestor(hasAnyDescendant(hasText(labels.ignoredDirectories))))
 }
 
-private suspend fun moniCopyScreenTest(windowSize: DpSize = WIDE_SHORT_WINDOW, block: MoniCopyScreenScope.() -> Unit) {
+private suspend fun moniCopyScreenTest(
+    windowSize: DpSize = WIDE_SHORT_WINDOW,
+    preferences: CopyPreferences = CopyPreferences(),
+    beforeContent: () -> Unit = {},
+    block: MoniCopyScreenScope.() -> Unit,
+) {
     val labels = MoniCopyScreenLabels(
         heading = getString(Res.string.copy_all_files_and_folders_inside),
         start = getString(Res.string.start),
@@ -172,9 +203,10 @@ private suspend fun moniCopyScreenTest(windowSize: DpSize = WIDE_SHORT_WINDOW, b
     )
     val viewModel = CopyViewModel(
         engine = ControllableCopyEngine(),
-        repository = RecordingCopyRepository(CopyPreferences()),
+        repository = RecordingCopyRepository(preferences),
         directoryChooser = ScriptedDirectoryChooser(),
     )
+    beforeContent()
     runComposeUiTest {
         setContent {
             val uiState by viewModel.uiState.collectAsState()
