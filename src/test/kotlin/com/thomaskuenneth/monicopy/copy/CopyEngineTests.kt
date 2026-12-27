@@ -18,7 +18,9 @@
 package com.thomaskuenneth.monicopy.copy
 
 import com.thomaskuenneth.monicopy.TestIoSizes
+import com.thomaskuenneth.monicopy.awaitThreadState
 import com.thomaskuenneth.monicopy.generated.resources.Res
+import com.thomaskuenneth.monicopy.generated.resources.not_a_directory
 import com.thomaskuenneth.monicopy.generated.resources.source_missing_or_empty
 import com.thomaskuenneth.monicopy.temporaryDirectoryFixture
 import de.infix.testBalloon.framework.core.TestCompartment
@@ -33,7 +35,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
@@ -49,6 +50,7 @@ import kotlin.test.assertTrue
 import org.jetbrains.compose.resources.getString
 
 private const val ORPHANS_BEFORE_UNPLUGGING = 20
+private const val TIMEOUT_SECONDS = 30L
 
 val CopyEngineTests by testSuite(
     compartment = { TestCompartment.Sequential },
@@ -75,7 +77,7 @@ val CopyEngineTests by testSuite(
                 val content = ByteArray(size).also { SecureRandom().nextBytes(it) }
                 val sourceFile = ws.source.resolve("payload.bin").also { it.writeBytes(content) }
 
-                ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+                ws.copy()
 
                 val copied = ws.dest.resolve("payload.bin")
                 assertTrue(copied.isRegularFile())
@@ -91,7 +93,7 @@ val CopyEngineTests by testSuite(
             val content = byteArrayOf(7, 8, 9)
             nested.resolve("deep.bin").writeBytes(content)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             val copied = ws.dest.resolve("a").resolve("b").resolve("c").resolve("deep.bin")
             assertTrue(copied.isRegularFile())
@@ -104,11 +106,9 @@ val CopyEngineTests by testSuite(
             val ignored = ws.source.resolve("ignored").also { it.createDirectories() }
             ignored.resolve("secret.txt").writeBytes(byteArrayOf(2))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                listOf(ignored.toFile().absolutePath),
-                            )
+            ws.copy(
+                ignores = listOf(ignored.toFile().absolutePath),
+            )
 
             assertTrue(ws.dest.resolve("kept.txt").isRegularFile())
             assertFalse(ws.dest.resolve("ignored").resolve("secret.txt").exists())
@@ -122,7 +122,7 @@ val CopyEngineTests by testSuite(
             val orphan = ws.dest.resolve("orphan.txt").also { it.writeBytes(byteArrayOf(9, 9, 9)) }
             val sourceOnly = ws.source.resolve("only-in-source.txt").also { it.writeBytes(byteArrayOf(7)) }
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertFalse(orphan.exists())
             assertTrue(ws.dest.resolve("keep.txt").isRegularFile())
@@ -139,7 +139,7 @@ val CopyEngineTests by testSuite(
             val orphanDir = ws.dest.resolve("empty-orphan").also { it.createDirectories() }
             orphanDir.resolve("nested").createDirectories()
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertFalse(ws.dest.resolve("empty-orphan").exists())
             assertTrue(ws.dest.resolve("keep.txt").isRegularFile())
@@ -150,16 +150,12 @@ val CopyEngineTests by testSuite(
             val ws = CopyEngineWorkspace(directory)
             val backup = ws.dest.resolve("backup.txt").also { it.writeBytes(byteArrayOf(9)) }
             Files.delete(ws.source)
-            CopySessionReporter.begin()
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertTrue(backup.isRegularFile())
-            val issues = CopySessionReporter.snapshot().getValue(CopySessionReason.CouldNotDelete).values
-            assertEquals(
-                listOf(getString(Res.string.source_missing_or_empty, ws.source.toFile().absolutePath)),
-                issues.toList(),
-            )
+            val message = getString(Res.string.source_missing_or_empty, ws.source.toFile().absolutePath)
+            assertEquals(listOf(CopySessionReason.CouldNotDelete to message), ws.issues)
         }
 
         test("an empty destination directory is kept when the source is missing") { directory ->
@@ -167,18 +163,18 @@ val CopyEngineTests by testSuite(
             val emptyDir = ws.dest.resolve("empty").also { it.createDirectories() }
             Files.delete(ws.source)
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertTrue(emptyDir.exists())
         }
 
-        test("a run whose state is already IDLE deletes nothing") { directory ->
+        test("a run that is already cancelled deletes nothing") { directory ->
             val ws = CopyEngineWorkspace(directory)
             ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
             val orphan = ws.dest.resolve("orphan.txt").also { it.writeBytes(byteArrayOf(9)) }
-            ws.engine.copyStateProvider = { CopyState.IDLE }
+            ws.run.cancel()
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertTrue(orphan.isRegularFile())
         }
@@ -187,7 +183,7 @@ val CopyEngineTests by testSuite(
             val ws = CopyEngineWorkspace(directory)
             val backup = ws.dest.resolve("backup.txt").also { it.writeBytes(byteArrayOf(9)) }
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertTrue(backup.isRegularFile())
         }
@@ -196,7 +192,7 @@ val CopyEngineTests by testSuite(
             val ws = CopyEngineWorkspace(directory)
             ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
             repeat(ORPHANS_BEFORE_UNPLUGGING) { ws.dest.resolve("orphan-$it.txt").writeBytes(byteArrayOf(9)) }
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList(), onProgress = { percent ->
+            ws.deleteOrphans(onProgress = { percent ->
                 if (percent > 0 && ws.source.exists()) {
                     Files.move(ws.source, ws.root.resolve("unplugged"))
                 }
@@ -230,7 +226,7 @@ val CopyEngineTests by testSuite(
             val isLocked = locked.toFile().setExecutable(false)
             try {
                 if (isLocked && !Files.exists(locked.resolve("file.txt"))) {
-                    ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+                    ws.deleteOrphans()
                     assertTrue(backup.isRegularFile())
                 }
             } finally {
@@ -245,7 +241,7 @@ val CopyEngineTests by testSuite(
             val orphanDir = ws.dest.resolve("empty-orphan").also { it.createDirectories() }
             orphanDir.resolve("nested").createDirectories()
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertTrue(ws.dest.exists())
             assertTrue(Files.isDirectory(ws.dest))
@@ -260,11 +256,9 @@ val CopyEngineTests by testSuite(
             val ignored = ws.dest.resolve("ignored").also { it.createDirectories() }
             ignored.resolve("orphan.txt").writeBytes(byteArrayOf(9))
 
-            ws.engine.deleteOrphans(
-                ws.source.toString(),
-                ws.dest.toString(),
-                listOf(ignored.toFile().absolutePath),
-                            )
+            ws.deleteOrphans(
+                ignores = listOf(ignored.toFile().absolutePath),
+            )
 
             assertTrue(ignored.resolve("orphan.txt").isRegularFile())
             assertTrue(ws.dest.resolve("keep.txt").isRegularFile())
@@ -278,7 +272,7 @@ val CopyEngineTests by testSuite(
             target.resolve("payload.bin").writeBytes(byteArrayOf(9))
             Files.createSymbolicLink(ws.dest.resolve("orphan-link"), target)
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertFalse(Files.exists(ws.dest.resolve("orphan-link"), LinkOption.NOFOLLOW_LINKS))
             assertTrue(target.resolve("payload.bin").isRegularFile())
@@ -291,7 +285,7 @@ val CopyEngineTests by testSuite(
             val sourceLink = Files.createSymbolicLink(ws.source.resolve("kept-link"), target)
             Files.createSymbolicLink(ws.dest.resolve("kept-link"), target)
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             val destLink = ws.dest.resolve("kept-link")
             assertTrue(Files.isSymbolicLink(destLink))
@@ -307,7 +301,7 @@ val CopyEngineTests by testSuite(
             outsideChild.resolve("nested").createDirectories()
             Files.createSymbolicLink(ws.dest.resolve("trap"), outside)
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertFalse(Files.exists(ws.dest.resolve("trap"), LinkOption.NOFOLLOW_LINKS))
             assertTrue(outsideChild.exists())
@@ -321,13 +315,7 @@ val CopyEngineTests by testSuite(
             val link = Files.createSymbolicLink(ws.source.resolve("linked-dir"), targetDir)
             ws.source.resolve("regular.txt").writeBytes(byteArrayOf(1, 2, 3))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = true,
             )
 
@@ -349,13 +337,7 @@ val CopyEngineTests by testSuite(
             val link = Files.createSymbolicLink(ws.source.resolve("linked-dir"), targetDir)
             ws.source.resolve("regular.txt").writeBytes(byteArrayOf(1, 2, 3))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = false,
             )
 
@@ -373,13 +355,7 @@ val CopyEngineTests by testSuite(
             val relativeTarget = Path.of("target.txt")
             val link = Files.createSymbolicLink(ws.source.resolve("alias.txt"), relativeTarget)
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = true,
             )
 
@@ -396,13 +372,7 @@ val CopyEngineTests by testSuite(
             val target = ws.root.resolve("payload.bin").also { it.writeBytes(byteArrayOf(7, 8, 9)) }
             val link = Files.createSymbolicLink(nested.resolve("alias.bin"), target)
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = true,
             )
 
@@ -418,13 +388,8 @@ val CopyEngineTests by testSuite(
             Files.createSymbolicLink(ws.source.resolve("kept-link"), target)
             ws.source.resolve("regular.txt").writeBytes(byteArrayOf(1))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                listOf(ignoredLink.toAbsolutePath().toString()),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
+                ignores = listOf(ignoredLink.toAbsolutePath().toString()),
                 preserveSymbolicLinks = true,
             )
 
@@ -439,19 +404,13 @@ val CopyEngineTests by testSuite(
             val sourceLink = Files.createSymbolicLink(ws.source.resolve("linked"), target)
             ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = true,
             )
             assertTrue(Files.isSymbolicLink(ws.dest.resolve("linked")))
 
             Files.delete(sourceLink)
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertFalse(Files.exists(ws.dest.resolve("linked"), LinkOption.NOFOLLOW_LINKS))
             assertTrue(ws.dest.resolve("keep.txt").isRegularFile())
@@ -464,13 +423,7 @@ val CopyEngineTests by testSuite(
             val link = Files.createSymbolicLink(ws.source.resolve("linked"), target)
             ws.dest.resolve("linked").writeBytes(byteArrayOf(7, 8, 9))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = true,
             )
 
@@ -488,16 +441,11 @@ val CopyEngineTests by testSuite(
             var fileCount: Long? = null
             var subfolderCount: Long? = null
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
+            ws.copy(
                 onCounts = { files, folders ->
                     fileCount = files
                     subfolderCount = folders
                 },
-                onCopyDecision = {},
                 preserveSymbolicLinks = true,
             )
 
@@ -515,7 +463,7 @@ val CopyEngineTests by testSuite(
             val ws = CopyEngineWorkspace(directory)
             ws.source.resolve("empty.bin").writeBytes(byteArrayOf())
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             val copied = ws.dest.resolve("empty.bin")
             assertTrue(copied.isRegularFile())
@@ -529,13 +477,7 @@ val CopyEngineTests by testSuite(
             Files.createSymbolicLink(ws.source.resolve("dangling"), relativeTarget)
             ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
-                onCopyDecision = {},
+            ws.copy(
                 preserveSymbolicLinks = true,
             )
 
@@ -553,7 +495,7 @@ val CopyEngineTests by testSuite(
             Files.createSymbolicLink(ws.source.resolve("shared-link"), sourceTarget)
             Files.createSymbolicLink(ws.dest.resolve("shared-link"), destTarget)
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             val destLink = ws.dest.resolve("shared-link")
             assertTrue(Files.isSymbolicLink(destLink))
@@ -567,7 +509,7 @@ val CopyEngineTests by testSuite(
             ws.source.resolve("same-name").createDirectories()
             ws.dest.resolve("same-name").writeBytes(byteArrayOf(1, 2, 3))
 
-            ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.deleteOrphans()
 
             assertTrue(ws.dest.resolve("same-name").isRegularFile())
             assertContentEquals(byteArrayOf(1, 2, 3), ws.dest.resolve("same-name").readBytes())
@@ -579,12 +521,11 @@ val CopyEngineTests by testSuite(
             ws.dest.resolve("orphan-a.txt").writeBytes(byteArrayOf(1))
             ws.dest.resolve("orphan-b.txt").writeBytes(byteArrayOf(2))
 
-            val state = AtomicReference(CopyState.DELETE_PAUSED)
-            ws.engine.copyStateProvider = { state.get() }
+            ws.run.pause()
             val done = CountDownLatch(1)
             val worker = thread(name = "delete-cancel-test", isDaemon = true) {
                 try {
-                    ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+                    ws.deleteOrphans()
                 } finally {
                     done.countDown()
                 }
@@ -592,12 +533,12 @@ val CopyEngineTests by testSuite(
 
             try {
                 assertTrue(awaitThreadState(worker, Thread.State.WAITING))
-                ws.engine.cancel()
-                assertTrue(done.await(30, TimeUnit.SECONDS))
+                ws.run.cancel()
+                assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 assertTrue(ws.dest.resolve("orphan-a.txt").exists())
                 assertTrue(ws.dest.resolve("orphan-b.txt").exists())
             } finally {
-                ws.engine.resume()
+                ws.run.resume()
             }
         }
 
@@ -608,12 +549,11 @@ val CopyEngineTests by testSuite(
             ws.dest.resolve("orphan-a.txt").writeBytes(byteArrayOf(9))
             ws.dest.resolve("orphan-b.txt").writeBytes(byteArrayOf(8))
 
-            val state = AtomicReference(CopyState.DELETE_PAUSED)
-            ws.engine.copyStateProvider = { state.get() }
+            ws.run.pause()
             val done = CountDownLatch(1)
             val worker = thread(name = "delete-pause-test", isDaemon = true) {
                 try {
-                    ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+                    ws.deleteOrphans()
                 } finally {
                     done.countDown()
                 }
@@ -624,16 +564,85 @@ val CopyEngineTests by testSuite(
                 assertTrue(ws.dest.resolve("orphan-a.txt").exists())
                 assertTrue(ws.dest.resolve("orphan-b.txt").exists())
 
-                state.set(CopyState.DELETING)
-                ws.engine.resume()
-                assertTrue(done.await(30, TimeUnit.SECONDS))
+                ws.run.resume()
+                assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 assertFalse(ws.dest.resolve("orphan-a.txt").exists())
                 assertFalse(ws.dest.resolve("orphan-b.txt").exists())
                 assertTrue(ws.dest.resolve("keep.txt").isRegularFile())
             } finally {
-                state.set(CopyState.DELETING)
-                ws.engine.resume()
+                ws.run.resume()
             }
+        }
+
+        test("a cancelled run does not finish the scan") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            var isScanned = false
+            ws.run.cancel()
+
+            ws.copy(onCounts = { _, _ -> isScanned = true })
+
+            assertFalse(isScanned)
+        }
+
+        test("cancel after the scan copies nothing") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("a.bin").writeBytes(byteArrayOf(1))
+
+            ws.copy(onProgress = { ws.run.cancel() })
+
+            assertFalse(ws.dest.resolve("a.bin").exists())
+        }
+
+        val orphans = mapOf<String, (Path) -> Unit>(
+            "file" to { it.writeBytes(byteArrayOf(9)) },
+            "folder" to { it.createDirectories() },
+            "symbolic link" to { Files.createSymbolicLink(it, Path.of("anywhere")) },
+        )
+        for ((kind, create) in orphans) {
+            test("cancel after the scan deletes no orphaned $kind") { directory ->
+                val ws = CopyEngineWorkspace(directory)
+                ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
+                val orphan = ws.dest.resolve("orphan").also(create)
+
+                ws.deleteOrphans(onProgress = { ws.run.cancel() })
+
+                assertTrue(Files.exists(orphan, LinkOption.NOFOLLOW_LINKS))
+            }
+        }
+
+        test("a file that cannot be copied is reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            val source = ws.source.resolve("a.bin").also { it.writeBytes(byteArrayOf(1)) }
+            ws.dest.resolve("a.bin").createDirectories()
+
+            ws.copy()
+
+            val (reason, message) = ws.issues.single()
+            assertEquals(CopySessionReason.CouldNotCopy, reason)
+            assertTrue(message.contains(source.toFile().absolutePath))
+        }
+
+        test("an orphan that cannot be deleted is reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
+            val orphan = ws.dest.resolve("orphan.txt").also { it.writeBytes(byteArrayOf(9)) }
+
+            ws.deleteOrphans(onProgress = { Files.deleteIfExists(orphan) })
+
+            val (reason, message) = ws.issues.single()
+            assertEquals(CopySessionReason.CouldNotDelete, reason)
+            assertTrue(message.contains(orphan.toFile().absolutePath))
+        }
+
+        test("a folder that is gone when its turn comes is reported") { directory ->
+            val ws = CopyEngineWorkspace(directory)
+            ws.source.resolve("keep.txt").writeBytes(byteArrayOf(1))
+            val folder = ws.dest.resolve("orphan").createDirectories()
+
+            ws.deleteOrphans(onProgress = { Files.deleteIfExists(folder) })
+
+            val message = getString(Res.string.not_a_directory, folder.toFile().absolutePath)
+            assertEquals(listOf(CopySessionReason.NotADirectory to message), ws.issues)
         }
 
         test("mustBeCopied skips when size and modification time match") { directory ->
@@ -644,7 +653,7 @@ val CopyEngineTests by testSuite(
             destFile.toFile().setLastModified(mtime)
             val checksumBefore = md5Hex(destFile)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertEquals(checksumBefore, md5Hex(destFile))
             assertEquals(mtime, destFile.toFile().lastModified())
@@ -655,7 +664,7 @@ val CopyEngineTests by testSuite(
             ws.source.resolve("sized.bin").writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
             ws.dest.resolve("sized.bin").writeBytes(byteArrayOf(1, 2))
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertContentEquals(byteArrayOf(1, 2, 3, 4, 5, 6), ws.dest.resolve("sized.bin").readBytes())
         }
@@ -668,7 +677,7 @@ val CopyEngineTests by testSuite(
             destFile.toFile().setLastModified(sourceFile.toFile().lastModified() - 60_000)
             val checksumBefore = md5Hex(destFile)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertEquals(checksumBefore, md5Hex(destFile))
             assertEquals(sourceFile.toFile().lastModified(), destFile.toFile().lastModified())
@@ -682,7 +691,7 @@ val CopyEngineTests by testSuite(
             val destFile = ws.dest.resolve("diff.bin").also { it.writeBytes(destContent) }
             destFile.toFile().setLastModified(sourceFile.toFile().lastModified() - 60_000)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertContentEquals(sourceContent, destFile.readBytes())
         }
@@ -696,7 +705,7 @@ val CopyEngineTests by testSuite(
             destFile.toFile().setLastModified(sourceFile.toFile().lastModified() - 60_000)
             assertTrue(sourceContent.size <= TestIoSizes.buffer)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertContentEquals(sourceContent, destFile.readBytes())
             assertEquals(sourceFile.toFile().lastModified(), destFile.toFile().lastModified())
@@ -711,7 +720,7 @@ val CopyEngineTests by testSuite(
             val destFile = ws.dest.resolve("stream-diff.bin").also { it.writeBytes(destContent) }
             destFile.toFile().setLastModified(sourceFile.toFile().lastModified() - 60_000)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertContentEquals(sourceContent, destFile.readBytes())
             assertEquals(sourceFile.toFile().lastModified(), destFile.toFile().lastModified())
@@ -726,7 +735,7 @@ val CopyEngineTests by testSuite(
             destFile.toFile().setLastModified(sourceFile.toFile().lastModified() - 60_000)
             val checksumBefore = md5Hex(destFile)
 
-            ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+            ws.copy()
 
             assertEquals(checksumBefore, md5Hex(destFile))
             assertEquals(sourceFile.toFile().lastModified(), destFile.toFile().lastModified())
@@ -737,12 +746,11 @@ val CopyEngineTests by testSuite(
             ws.source.resolve("a.bin").writeBytes(byteArrayOf(1))
             ws.source.resolve("b.bin").writeBytes(byteArrayOf(2))
 
-            val state = AtomicReference(CopyState.COPY_PAUSED)
-            ws.engine.copyStateProvider = { state.get() }
+            ws.run.pause()
             val done = CountDownLatch(1)
             val worker = thread(name = "copy-pause-test", isDaemon = true) {
                 try {
-                    ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+                    ws.copy()
                 } finally {
                     done.countDown()
                 }
@@ -753,36 +761,13 @@ val CopyEngineTests by testSuite(
                 assertFalse(ws.dest.resolve("a.bin").exists())
                 assertFalse(ws.dest.resolve("b.bin").exists())
 
-                state.set(CopyState.COPYING)
-                ws.engine.resume()
-                assertTrue(done.await(30, TimeUnit.SECONDS))
+                ws.run.resume()
+                assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 assertTrue(ws.dest.resolve("a.bin").isRegularFile())
                 assertTrue(ws.dest.resolve("b.bin").isRegularFile())
             } finally {
-                state.set(CopyState.COPYING)
-                ws.engine.resume()
+                ws.run.resume()
             }
-        }
-
-        test("a paused run keeps waiting when it is woken without Continue") { directory ->
-            val ws = CopyEngineWorkspace(directory)
-            val state = AtomicReference(CopyState.COPY_PAUSED)
-            ws.engine.copyStateProvider = { state.get() }
-            val done = CountDownLatch(1)
-            val worker = thread(name = "pause-wake-test", isDaemon = true) {
-                ws.engine.checkForPause()
-                done.countDown()
-            }
-
-            try {
-                assertTrue(awaitThreadState(worker, Thread.State.WAITING))
-                ws.engine.resume()
-                assertFalse(done.await(300, TimeUnit.MILLISECONDS))
-            } finally {
-                state.set(CopyState.COPYING)
-                ws.engine.resume()
-            }
-            assertTrue(done.await(30, TimeUnit.SECONDS))
         }
 
         test("cancel while paused stops copying") { directory ->
@@ -790,12 +775,11 @@ val CopyEngineTests by testSuite(
             ws.source.resolve("a.bin").writeBytes(byteArrayOf(1))
             ws.source.resolve("b.bin").writeBytes(byteArrayOf(2))
 
-            val state = AtomicReference(CopyState.COPY_PAUSED)
-            ws.engine.copyStateProvider = { state.get() }
+            ws.run.pause()
             val done = CountDownLatch(1)
             val worker = thread(name = "copy-cancel-test", isDaemon = true) {
                 try {
-                    ws.engine.copy(ws.source.toString(), ws.dest.toString(), emptyList())
+                    ws.copy()
                 } finally {
                     done.countDown()
                 }
@@ -803,12 +787,12 @@ val CopyEngineTests by testSuite(
 
             try {
                 assertTrue(awaitThreadState(worker, Thread.State.WAITING))
-                ws.engine.cancel()
-                assertTrue(done.await(30, TimeUnit.SECONDS))
+                ws.run.cancel()
+                assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 assertFalse(ws.dest.resolve("a.bin").exists())
                 assertFalse(ws.dest.resolve("b.bin").exists())
             } finally {
-                ws.engine.resume()
+                ws.run.resume()
             }
         }
 
@@ -819,16 +803,12 @@ val CopyEngineTests by testSuite(
             var fileCount: Long? = null
             var subfolderCount: Long? = null
 
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                progress::add,
-                { files, folders ->
+            ws.copy(
+                onProgress = progress::add,
+                onCounts = { files, folders ->
                     fileCount = files
                     subfolderCount = folders
                 },
-                onCopyDecision = {},
             )
 
             assertEquals(0L, fileCount)
@@ -844,12 +824,7 @@ val CopyEngineTests by testSuite(
             ws.source.resolve("new.bin").writeBytes(byteArrayOf(7, 8, 9))
 
             val decisions = mutableListOf<Boolean>()
-            ws.engine.copy(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                                onProgress = {},
-                onCounts = { _, _ -> },
+            ws.copy(
                 onCopyDecision = decisions::add,
             )
 
@@ -860,14 +835,10 @@ val CopyEngineTests by testSuite(
         test("deleteOrphans still finishes when file scan returns null") { directory ->
             val ws = CopyEngineWorkspace(directory)
             ws.installNullFillStore()
-            ws.engine.copyStateProvider = { CopyState.DELETING }
             val progress = mutableListOf<Int>()
 
-            ws.engine.deleteOrphans(
-                ws.source.toString(),
-                ws.dest.toString(),
-                emptyList(),
-                progress::add,
+            ws.deleteOrphans(
+                onProgress = progress::add,
             )
 
             assertEquals(listOf(100), progress)
@@ -879,13 +850,4 @@ private fun md5Hex(path: Path): String {
     val digest = MessageDigest.getInstance("MD5")
     digest.update(path.readBytes())
     return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-}
-
-private fun awaitThreadState(thread: Thread, expected: Thread.State, timeoutMs: Long = 10_000): Boolean {
-    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-    while (System.nanoTime() < deadline) {
-        if (thread.state == expected) return true
-        Thread.sleep(10)
-    }
-    return thread.state == expected
 }

@@ -23,24 +23,32 @@ import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 
-/**
- * Per-test workspace for engine I/O tests.
- *
- * Built inside the test body (not as a TestBalloon fixture value): [DefaultCopyEngine]
- * retains large I/O buffers, and test-level fixtures keep their value in the test envelope
- * for the duration of the test, which can exhaust the heap across large sequential cases.
- */
 class CopyEngineWorkspace(val root: Path) {
     val source: Path = root.resolve("source").also { it.createDirectories() }
     val dest: Path = root.resolve("dest").also { it.createDirectories() }
-    val engine = DefaultCopyEngine().apply {
-        copyStateProvider = { CopyState.COPYING }
+    val engine = DefaultCopyEngine()
+    val issues = mutableListOf<Pair<CopySessionReason, String>>()
+    val run = CopyRun { reason, message -> issues += reason to message }
+
+    fun copy(
+        ignores: List<String> = emptyList(),
+        onProgress: (Int) -> Unit = {},
+        onCounts: (fileCount: Long, subfolderCount: Long) -> Unit = { _, _ -> },
+        onCopyDecision: (copied: Boolean) -> Unit = {},
+        preserveSymbolicLinks: Boolean = true,
+    ) {
+        engine.copy(
+            source.toString(), dest.toString(), ignores, run, onProgress, onCounts, onCopyDecision, preserveSymbolicLinks,
+        )
     }
 
+    fun deleteOrphans(ignores: List<String> = emptyList(), onProgress: (Int) -> Unit = {}) {
+        engine.deleteOrphans(source.toString(), dest.toString(), ignores, run, onProgress)
+    }
 
     fun installNullFillStore() {
-        engine.fileStoreFactory = {
-            object : FileStore(engine) {
+        engine.fileStoreFactory = { run ->
+            object : FileStore(run) {
                 override fun fill(file: File?, ignores: List<String>?): MutableList<File>? = null
             }
         }

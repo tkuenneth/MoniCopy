@@ -15,6 +15,7 @@
  */
 package com.thomaskuenneth.monicopy.copy
 
+import androidx.lifecycle.ViewModelStore
 import com.thomaskuenneth.monicopy.DirectoryValidationIssue
 import com.thomaskuenneth.monicopy.createSubdirectory
 import com.thomaskuenneth.monicopy.temporaryDirectoryBasedFixture
@@ -26,6 +27,7 @@ import de.infix.testBalloon.framework.core.testScope
 import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,7 +35,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.withTimeout
 
 val CopyViewModelTests by testSuite(
@@ -47,7 +54,7 @@ val CopyViewModelTests by testSuite(
         test("copy then delete orphans reaches FINISHED") { harness ->
             harness.viewModel.onActionButtonClick()
 
-            val finished = harness.awaitFinished()
+            val finished = harness.runUntilFinished()
 
             assertEquals(listOf("copy", "deleteOrphans"), harness.engine.calls)
             assertTrue(finished.copyPhaseComplete)
@@ -60,7 +67,7 @@ val CopyViewModelTests by testSuite(
 
             harness.viewModel.onActionButtonClick()
 
-            val finished = harness.awaitFinished()
+            val finished = harness.runUntilFinished()
 
             assertEquals(listOf("copy"), harness.engine.calls)
             assertTrue(finished.copyPhaseComplete)
@@ -68,34 +75,36 @@ val CopyViewModelTests by testSuite(
         }
 
         test("copy phase completes when copy returns, before orphan delete finishes") { harness ->
-            harness.engine.blockDelete = true
+            var duringDelete: CopyUiState? = null
+            harness.engine.duringDelete = { duringDelete = harness.viewModel.uiState.value }
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.deleteEntered.await(5, TimeUnit.SECONDS))
 
-            val duringDelete = harness.viewModel.uiState.value
-            assertEquals(CopyState.DELETING, duringDelete.copyState)
-            assertTrue(duringDelete.copyPhaseComplete)
-            assertFalse(duringDelete.orphanPhaseComplete)
+            val finished = harness.runUntilFinished()
 
-            harness.engine.releaseDelete()
-            val finished = harness.awaitFinished()
+            val state = assertNotNull(duringDelete)
+            assertEquals(CopyState.DELETING, state.copyState)
+            assertTrue(state.copyPhaseComplete)
+            assertFalse(state.orphanPhaseComplete)
             assertTrue(finished.orphanPhaseComplete)
         }
 
         test("cancel during copy returns to IDLE") { harness ->
-            harness.engine.blockCopy = true
+            var beforeCancel: CopyState? = null
+            harness.engine.duringFirstCopy = {
+                beforeCancel = harness.viewModel.uiState.value.copyState
+                harness.viewModel.cancelOperation()
+            }
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.copyEntered.await(5, TimeUnit.SECONDS))
-            assertEquals(CopyState.COPYING, harness.viewModel.uiState.value.copyState)
 
-            harness.viewModel.cancelOperation()
+            harness.runUntilIdle()
 
+            assertEquals(CopyState.COPYING, beforeCancel)
             val idle = harness.viewModel.uiState.value
             assertEquals(CopyState.IDLE, idle.copyState)
             assertFalse(idle.copyPhaseComplete)
             assertFalse(idle.orphanPhaseComplete)
-            assertEquals(1, harness.engine.cancelCount)
-            assertTrue(harness.engine.copyFinished.await(5, TimeUnit.SECONDS))
+            assertTrue(harness.engine.runs.single().isCancelled)
+            assertEquals(listOf("copy"), harness.engine.calls)
         }
 
         test("progress and the numbers of copied and skipped files reach the state") { harness ->
@@ -103,7 +112,7 @@ val CopyViewModelTests by testSuite(
 
             harness.viewModel.onActionButtonClick()
 
-            val finished = harness.awaitFinished()
+            val finished = harness.runUntilFinished()
             assertEquals(2, finished.filesCopied)
             assertEquals(1, finished.filesSkipped)
             assertEquals(100, finished.copyProgressPercent)
@@ -111,79 +120,119 @@ val CopyViewModelTests by testSuite(
         }
 
         test("a run starts with an empty list of issues") { harness ->
-            CopySessionReporter.begin()
-            CopySessionReporter.log(CopySessionReason.CouldNotCopy, "earlier run")
+            harness.engine.issues = listOf(CopySessionReason.CouldNotCopy to "earlier run")
+            harness.viewModel.onActionButtonClick()
+            harness.runUntilFinished()
+            harness.viewModel.onActionButtonClick()
+            harness.engine.issues = emptyList()
 
             harness.viewModel.onActionButtonClick()
-            harness.awaitFinished()
 
-            assertFalse(CopySessionReporter.hasContent)
+            assertFalse(harness.runUntilFinished().sessionReport.hasContent)
         }
 
-        test("a new run starts only after the cancelled one has ended") { harness ->
-            harness.engine.blockCopy = true
-            harness.engine.stopsOnCancel = false
+        test("issues of a run reach the state in the order they were reported") { harness ->
+            harness.engine.issues = listOf(
+                CopySessionReason.CouldNotCopy to "first",
+                CopySessionReason.CouldNotCopy to "second",
+                CopySessionReason.NotADirectory to "third",
+            )
+
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+
+            val entries = harness.runUntilFinished().sessionReport.entries
+            assertEquals(listOf("first", "second"), entries[CopySessionReason.CouldNotCopy]?.toSortedMap()?.values?.toList())
+            assertEquals(listOf("third"), entries[CopySessionReason.NotADirectory]?.values?.toList())
+        }
+
+        test("closing the view model stops the run") { harness ->
+            val store = ViewModelStore().apply { put("copy", harness.viewModel) }
+            harness.engine.duringFirstCopy = store::clear
+            harness.viewModel.onActionButtonClick()
+
+            harness.runUntilIdle()
+
+            assertTrue(harness.engine.runs.single().isCancelled)
+            assertEquals(listOf("copy"), harness.engine.calls)
+        }
+
+        test("a pause that comes after a change of phase does not stop the run") { harness ->
+            harness.engine.duringDelete = {
+                harness.viewModel.pause(CopyState.COPYING, CopyState.COPY_PAUSED)
+            }
+            harness.viewModel.onActionButtonClick()
+
+            harness.runUntilFinished()
+
+            assertFalse(harness.engine.runs.last().isPaused)
+        }
+
+        test("a new run starts only after the cancelled one has ended") { defaultHarness ->
+            val harness = defaultHarness.onRealThreads()
+            val firstMayEnd = CountDownLatch(1)
+            harness.engine.duringFirstCopy = firstMayEnd::await
+            harness.viewModel.onActionButtonClick()
+            assertTrue(harness.engine.copyStarts.tryAcquire(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
             harness.viewModel.cancelOperation()
-
             harness.viewModel.onActionButtonClick()
-            assertFalse(harness.engine.copyStarts.tryAcquire(500, TimeUnit.MILLISECONDS))
 
-            harness.engine.releaseCopy()
-            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+            assertFalse(harness.engine.copyStarts.tryAcquire(NO_START_MILLIS, TimeUnit.MILLISECONDS))
+            firstMayEnd.countDown()
             harness.awaitFinished()
             assertEquals(listOf("copy", "copy", "deleteOrphans"), harness.engine.calls)
         }
 
-        test("a third run also waits for the first one when the second was cancelled early") { harness ->
-            harness.engine.blockCopy = true
-            harness.engine.stopsOnCancel = false
+        test("a third run also waits for the first one when the second was cancelled early") { defaultHarness ->
+            val harness = defaultHarness.onRealThreads()
+            val firstMayEnd = CountDownLatch(1)
+            harness.engine.duringFirstCopy = firstMayEnd::await
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
+            assertTrue(harness.engine.copyStarts.tryAcquire(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
             repeat(2) {
                 harness.viewModel.cancelOperation()
                 harness.viewModel.onActionButtonClick()
             }
 
-            assertFalse(harness.engine.copyStarts.tryAcquire(500, TimeUnit.MILLISECONDS))
-
-            harness.engine.releaseCopy()
+            assertFalse(harness.engine.copyStarts.tryAcquire(NO_START_MILLIS, TimeUnit.MILLISECONDS))
+            firstMayEnd.countDown()
             harness.awaitFinished()
             assertEquals(listOf("copy", "copy", "deleteOrphans"), harness.engine.calls)
         }
 
         test("a cancelled run stays cancelled when a new one is started") { harness ->
-            harness.engine.blockCopy = true
-            harness.engine.stopsOnCancel = false
+            var afterRestart: CopyUiState? = null
+            harness.engine.duringFirstCopy = {
+                harness.viewModel.cancelOperation()
+                harness.viewModel.onActionButtonClick()
+                harness.engine.runs.single().report(CopySessionReason.CouldNotCopy, "too late")
+                harness.engine.firstOnCounts?.invoke(7, 3)
+                afterRestart = harness.viewModel.uiState.value
+            }
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.copyStarts.tryAcquire(5, TimeUnit.SECONDS))
-            assertEquals(CopyState.COPYING, harness.engine.copyStateProvider())
-            harness.viewModel.cancelOperation()
 
-            harness.viewModel.onActionButtonClick()
+            harness.runUntilFinished()
 
-            assertEquals(CopyState.COPYING, harness.viewModel.uiState.value.copyState)
-            assertEquals(CopyState.IDLE, harness.engine.copyStateProvider())
-            assertNotNull(harness.engine.firstOnCounts).invoke(7, 3)
-            assertNull(harness.viewModel.uiState.value.fileCount)
-            harness.engine.releaseCopy()
-            harness.awaitFinished()
+            val state = assertNotNull(afterRestart)
+            assertEquals(CopyState.COPYING, state.copyState)
+            assertFalse(state.sessionReport.hasContent)
+            assertNull(state.fileCount)
+            assertTrue(harness.engine.runs.first().isCancelled)
+            assertFalse(harness.engine.runs.last().isCancelled)
         }
 
         test("a copy that ends while paused goes on after Continue") { harness ->
-            harness.engine.blockCopy = true
+            harness.engine.duringFirstCopy = harness.viewModel::onActionButtonClick
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.copyEntered.await(5, TimeUnit.SECONDS))
-            harness.viewModel.onActionButtonClick()
-            harness.engine.releaseCopy()
-            withTimeout(5.seconds) { harness.viewModel.uiState.first { it.copyPhaseComplete } }
+            harness.runUntilIdle()
             assertEquals(CopyState.COPY_PAUSED, harness.viewModel.uiState.value.copyState)
+            assertTrue(harness.viewModel.uiState.value.copyPhaseComplete)
             assertEquals(listOf("copy"), harness.engine.calls)
 
             harness.viewModel.onActionButtonClick()
 
-            harness.awaitFinished()
+            harness.runUntilFinished()
             assertEquals(listOf("copy", "deleteOrphans"), harness.engine.calls)
         }
 
@@ -192,7 +241,8 @@ val CopyViewModelTests by testSuite(
 
             harness.viewModel.onActionButtonClick()
 
-            harness.awaitIssue(DirectoryValidationIssue.CannotRead)
+            harness.runUntilIdle()
+            assertEquals(DirectoryValidationIssue.CannotRead, harness.viewModel.uiState.value.directoryValidation.issue)
             assertEquals(CopyState.IDLE, harness.viewModel.uiState.value.copyState)
             assertTrue(harness.engine.calls.isEmpty())
         }
@@ -201,12 +251,14 @@ val CopyViewModelTests by testSuite(
             val source = harness.directory.resolve("source").toFile()
             assertTrue(source.delete())
             harness.viewModel.recheckDirectories()
-            harness.awaitIssue(DirectoryValidationIssue.CannotRead)
+            harness.runUntilIdle()
+            assertEquals(DirectoryValidationIssue.CannotRead, harness.viewModel.uiState.value.directoryValidation.issue)
 
             assertTrue(source.mkdir())
             harness.viewModel.recheckDirectories()
 
-            harness.awaitIssue(null)
+            harness.runUntilIdle()
+            assertNull(harness.viewModel.uiState.value.directoryValidation.issue)
         }
 
         test("a missing source is not created again") { defaultHarness ->
@@ -215,6 +267,7 @@ val CopyViewModelTests by testSuite(
             val harness = CopyViewModelHarness(
                 directory = defaultHarness.directory,
                 preferences = defaultHarness.preferences.copy(sourceDir = missing.absolutePath),
+                dispatcher = defaultHarness.dispatcher,
             )
 
             assertFalse(missing.exists())
@@ -225,36 +278,33 @@ val CopyViewModelTests by testSuite(
         }
 
         test("pause and continue during copy") { harness ->
-            harness.engine.blockCopy = true
+            val observed = mutableListOf<Pair<CopyState, Boolean>>()
+            harness.engine.duringFirstCopy = {
+                repeat(2) {
+                    harness.viewModel.onActionButtonClick()
+                    observed += harness.viewModel.uiState.value.copyState to harness.engine.runs.last().isPaused
+                }
+            }
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.copyEntered.await(5, TimeUnit.SECONDS))
 
-            harness.viewModel.onActionButtonClick()
-            assertEquals(CopyState.COPY_PAUSED, harness.viewModel.uiState.value.copyState)
+            harness.runUntilFinished()
 
-            harness.viewModel.onActionButtonClick()
-            assertEquals(CopyState.COPYING, harness.viewModel.uiState.value.copyState)
-            assertEquals(1, harness.engine.resumeCount)
-
-            harness.engine.releaseCopy()
-            harness.awaitFinished()
+            assertEquals(listOf(CopyState.COPY_PAUSED to true, CopyState.COPYING to false), observed)
         }
 
         test("pause and continue during delete orphans") { harness ->
-            harness.engine.blockDelete = true
+            val observed = mutableListOf<Pair<CopyState, Boolean>>()
+            harness.engine.duringDelete = {
+                repeat(2) {
+                    harness.viewModel.onActionButtonClick()
+                    observed += harness.viewModel.uiState.value.copyState to harness.engine.runs.last().isPaused
+                }
+            }
             harness.viewModel.onActionButtonClick()
-            assertTrue(harness.engine.deleteEntered.await(5, TimeUnit.SECONDS))
-            assertEquals(CopyState.DELETING, harness.viewModel.uiState.value.copyState)
 
-            harness.viewModel.onActionButtonClick()
-            assertEquals(CopyState.DELETE_PAUSED, harness.viewModel.uiState.value.copyState)
+            val finished = harness.runUntilFinished()
 
-            harness.viewModel.onActionButtonClick()
-            assertEquals(CopyState.DELETING, harness.viewModel.uiState.value.copyState)
-            assertEquals(1, harness.engine.resumeCount)
-
-            harness.engine.releaseDelete()
-            val finished = harness.awaitFinished()
+            assertEquals(listOf(CopyState.DELETE_PAUSED to true, CopyState.DELETING to false), observed)
             assertEquals(listOf("copy", "deleteOrphans"), harness.engine.calls)
             assertTrue(finished.copyPhaseComplete)
             assertTrue(finished.orphanPhaseComplete)
@@ -281,7 +331,7 @@ val CopyViewModelTests by testSuite(
         test("FINISHED action returns to IDLE") { harness ->
             harness.viewModel.onDeleteOrphansChanged(false)
             harness.viewModel.onActionButtonClick()
-            harness.awaitFinished()
+            harness.runUntilFinished()
 
             harness.viewModel.onActionButtonClick()
 
@@ -297,6 +347,7 @@ val CopyViewModelTests by testSuite(
                     deleteOrphans = false,
                     preserveSymbolicLinks = false,
                 ),
+                dispatcher = defaultHarness.dispatcher,
             )
             assertFalse(harness.viewModel.uiState.value.preserveSymbolicLinks)
 
@@ -305,7 +356,7 @@ val CopyViewModelTests by testSuite(
             assertEquals(listOf(true), harness.repository.savedPreserveSymbolicLinks)
 
             harness.viewModel.onActionButtonClick()
-            harness.awaitFinished()
+            harness.runUntilFinished()
 
             assertEquals(true, harness.engine.lastPreserveSymbolicLinks)
         }
@@ -463,6 +514,9 @@ val CopyViewModelTests by testSuite(
     }
 }
 
+private const val TIMEOUT_SECONDS = 5L
+private const val NO_START_MILLIS = 500L
+
 private val DirectoryRole.other: DirectoryRole
     get() = when (this) {
         DirectoryRole.Source -> DirectoryRole.Destination
@@ -473,17 +527,23 @@ private fun CopyViewModelHarness.withHistory(role: DirectoryRole, history: List<
     CopyViewModelHarness(
         directory = directory,
         preferences = preferences.copy(histories = mapOf(role to history)),
+        dispatcher = dispatcher,
     )
 
-private suspend fun CopyViewModelHarness.awaitFinished(): CopyUiState =
-    withTimeout(5.seconds) {
-        viewModel.uiState.first { it.copyState == CopyState.FINISHED }
-    }
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun CopyViewModelHarness.runUntilIdle() = dispatcher.scheduler.advanceUntilIdle()
 
-private suspend fun CopyViewModelHarness.awaitIssue(issue: DirectoryValidationIssue?): CopyUiState =
-    withTimeout(5.seconds) {
-        viewModel.uiState.first { it.directoryValidation.issue == issue }
-    }
+private fun CopyViewModelHarness.runUntilFinished(): CopyUiState {
+    runUntilIdle()
+    return viewModel.uiState.value.also { assertEquals(CopyState.FINISHED, it.copyState) }
+}
+
+private fun CopyViewModelHarness.onRealThreads() =
+    CopyViewModelHarness(directory = directory, preferences = preferences, copyDispatcher = Dispatchers.Default)
+
+private suspend fun CopyViewModelHarness.awaitFinished() = withTimeout(TIMEOUT_SECONDS.seconds) {
+    viewModel.uiState.first { it.copyState == CopyState.FINISHED }
+}
 
 private fun TestSuiteScope.copyViewModelHarnessFixture(): TestFixture<CopyViewModelHarness> =
     temporaryDirectoryBasedFixture(
@@ -498,6 +558,8 @@ private class CopyViewModelHarness(
         destDir = directory.createSubdirectory("dest"),
         deleteOrphans = true,
     ),
+    val dispatcher: TestDispatcher = StandardTestDispatcher(),
+    copyDispatcher: CoroutineDispatcher = dispatcher,
 ) {
     val engine = ControllableCopyEngine()
     val repository = RecordingCopyRepository(preferences)
@@ -506,5 +568,7 @@ private class CopyViewModelHarness(
         engine = engine,
         repository = repository,
         directoryChooser = directoryChooser,
+        defaultDispatcher = copyDispatcher,
+        ioDispatcher = dispatcher,
     )
 }

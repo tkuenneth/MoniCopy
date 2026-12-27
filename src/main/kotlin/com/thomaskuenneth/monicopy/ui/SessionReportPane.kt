@@ -117,6 +117,7 @@ fun SessionReportPane(
                 itemsIndexed(
                     items = listItems,
                     key = { _, item -> item.stableKey },
+                    contentType = { _, item -> item::class },
                 ) { index, item ->
                     val itemModifier = Modifier
                         .animateItem(

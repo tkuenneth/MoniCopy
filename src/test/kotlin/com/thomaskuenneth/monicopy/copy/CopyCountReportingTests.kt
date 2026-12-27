@@ -44,7 +44,6 @@ val CopyCountReportingTests by testSuite(
         for ((label, deleteOrphans) in cases) {
             test("reports file and folder counts $label") { directory ->
                 val ws = CopyEngineWorkspace(directory)
-                // 3 regular files, 2 subfolders, 2 symbolic links (must not inflate fileCount)
                 ws.source.resolve("root.txt").writeBytes(byteArrayOf(1))
                 val docs = ws.source.resolve("docs").also { it.createDirectories() }
                 docs.resolve("readme.txt").writeBytes(byteArrayOf(2))
@@ -64,11 +63,7 @@ val CopyCountReportingTests by testSuite(
                 var subfolderCount: Long? = null
                 val decisions = mutableListOf<Boolean>()
 
-                ws.engine.copy(
-                    ws.source.toString(),
-                    ws.dest.toString(),
-                    emptyList(),
-                    onProgress = {},
+                ws.copy(
                     onCounts = { files, folders ->
                         fileCount = files
                         subfolderCount = folders
@@ -84,8 +79,7 @@ val CopyCountReportingTests by testSuite(
                 assertEquals(2, ws.engine.rememberedSymbolicLinks.size)
 
                 if (deleteOrphans) {
-                    ws.engine.copyStateProvider = { CopyState.DELETING }
-                    ws.engine.deleteOrphans(ws.source.toString(), ws.dest.toString(), emptyList())
+                    ws.deleteOrphans()
                 }
 
                 assertTrue(ws.dest.resolve("root.txt").isRegularFile())

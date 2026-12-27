@@ -19,14 +19,12 @@ import com.thomaskuenneth.monicopy.FileCopier
 import com.thomaskuenneth.monicopy.FileStore
 import com.thomaskuenneth.monicopy.FolderMap
 import com.thomaskuenneth.monicopy.MD5
-import com.thomaskuenneth.monicopy.Pausable
 import com.thomaskuenneth.monicopy.blockingGetString
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.could_not_copy
 import com.thomaskuenneth.monicopy.generated.resources.could_not_delete
 import com.thomaskuenneth.monicopy.generated.resources.could_not_set_last_modified
 import com.thomaskuenneth.monicopy.generated.resources.interruption_while_joining_threads
-import com.thomaskuenneth.monicopy.generated.resources.interruption_while_waiting_to_resume
 import com.thomaskuenneth.monicopy.generated.resources.not_a_directory
 import com.thomaskuenneth.monicopy.generated.resources.source_missing_or_empty
 import org.koin.core.annotation.Single
@@ -39,120 +37,48 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 @Single
-class DefaultCopyEngine : CopyEngine, Pausable {
+class DefaultCopyEngine : CopyEngine {
 
     private val copier = FileCopier()
     private val mdFrom = MD5()
     private val sbFrom = StringBuilder()
     private val mdTo = MD5()
     private val sbTo = StringBuilder()
-    private val lock = Any()
-    @Volatile
-    private var cancelled = false
     private val symbolicLinks = ArrayList<File>(FileStore.SYMBOLIC_LINKS_INITIAL_CAPACITY)
     private val symbolicLinkPreserver = SymbolicLinkPreserver()
 
     internal val rememberedSymbolicLinks: List<File>
         get() = symbolicLinks
 
-    internal var fileStoreFactory: () -> FileStore = { FileStore(this) }
-
-    override var copyStateProvider: () -> CopyState = { CopyState.IDLE }
-
-    override fun cancel() {
-        cancelled = true
-        resume()
-    }
-
-    override fun resume() {
-        synchronized(lock) {
-            @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-            (lock as Object).notifyAll()
-        }
-    }
-
-    override fun checkForPause() {
-        synchronized(lock) {
-            while (true) {
-                val state = copyStateProvider()
-                if (cancelled || state == CopyState.IDLE) throw CopyCancelledException()
-                if (state != CopyState.COPY_PAUSED && state != CopyState.DELETE_PAUSED) return
-                try {
-                    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-                    (lock as Object).wait()
-                } catch (ex: InterruptedException) {
-                    CopySessionReporter.log(
-                        CopySessionReason.Interrupted,
-                        blockingGetString(Res.string.interruption_while_waiting_to_resume),
-                        ex,
-                    )
-                }
-            }
-        }
-    }
+    internal var fileStoreFactory: (CopyRun) -> FileStore = { FileStore(it) }
 
     override fun copy(
         fromPath: String,
         toPath: String,
         ignores: List<String>,
-    ) {
-        copy(fromPath, toPath, ignores, onProgress = {}, onCounts = { _, _ -> }, onCopyDecision = {}, preserveSymbolicLinks = true)
-    }
-
-    override fun copy(
-        fromPath: String,
-        toPath: String,
-        ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
         onCounts: (fileCount: Long, subfolderCount: Long) -> Unit,
         onCopyDecision: (copied: Boolean) -> Unit,
         preserveSymbolicLinks: Boolean,
     ) {
-        copy(File(fromPath), File(toPath), ignores, onProgress, onCounts, onCopyDecision, preserveSymbolicLinks)
-    }
-
-    override fun deleteOrphans(
-        sourcePath: String,
-        destPath: String,
-        ignores: List<String>,
-    ) {
-        deleteOrphans(sourcePath, destPath, ignores, onProgress = {})
-    }
-
-    override fun deleteOrphans(
-        sourcePath: String,
-        destPath: String,
-        ignores: List<String>,
-        onProgress: (Int) -> Unit,
-    ) {
-        deleteOrphans(File(sourcePath), File(destPath), ignores, onProgress)
-    }
-
-    private fun copy(
-        from: File,
-        to: File,
-        ignores: List<String>,
-        onProgress: (Int) -> Unit,
-        onCounts: (fileCount: Long, subfolderCount: Long) -> Unit,
-        onCopyDecision: (copied: Boolean) -> Unit,
-        preserveSymbolicLinks: Boolean,
-    ) {
-        cancelled = false
         try {
-            copyInternal(from, to, ignores, onProgress, onCounts, onCopyDecision, preserveSymbolicLinks)
+            copyInternal(
+                File(fromPath), File(toPath), ignores, run, onProgress, onCounts, onCopyDecision, preserveSymbolicLinks,
+            )
         } catch (_: CopyCancelledException) {
         }
     }
 
-    private fun deleteOrphans(
-        sourceDir: File,
-        destDir: File,
+    override fun deleteOrphans(
+        sourcePath: String,
+        destPath: String,
         ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
     ) {
-        cancelled = false
         try {
-            deleteOrphansInternal(sourceDir, destDir, ignores, onProgress)
+            deleteOrphansInternal(File(sourcePath), File(destPath), ignores, run, onProgress)
         } catch (_: CopyCancelledException) {
         }
     }
@@ -161,19 +87,20 @@ class DefaultCopyEngine : CopyEngine, Pausable {
         from: File,
         to: File,
         ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
         onCounts: (fileCount: Long, subfolderCount: Long) -> Unit,
         onCopyDecision: (copied: Boolean) -> Unit,
         preserveSymbolicLinks: Boolean,
     ) {
         val offset = from.absolutePath.length + 1
-        val store = fileStoreFactory()
+        val store = fileStoreFactory(run)
         val files = store.fill(from, ignores)
         rememberSymbolicLinksFrom(store)
         if (files == null) {
             onCounts(0L, 0L)
             reportInitialProgress(0L, onProgress)
-            maybePreserveSymbolicLinks(preserveSymbolicLinks, from, to)
+            maybePreserveSymbolicLinks(preserveSymbolicLinks, from, to, run)
             return
         }
         val numberOfFiles = store.numberOfFiles
@@ -182,9 +109,9 @@ class DefaultCopyEngine : CopyEngine, Pausable {
         var numberOfProcessedFiles = 0L
         var lastReported = reportInitialProgress(numberOfFiles, onProgress)
         for (fileToCopy in files) {
-            checkForPause()
+            run.checkForPause()
             val destination = File(to, fileToCopy.absolutePath.substring(offset))
-            if (mustBeCopied(fileToCopy, destination)) {
+            if (mustBeCopied(fileToCopy, destination, run)) {
                 onCopyDecision(true)
                 try {
                     val readFromBuffer = mdFrom.canReadFromBuffer()
@@ -194,12 +121,12 @@ class DefaultCopyEngine : CopyEngine, Pausable {
                         copier.copy(fileToCopy, destination)
                     }
                     if (!ok) {
-                        reportCouldNotCopy(fileToCopy.absolutePath, "length mismatch after copy")
+                        reportCouldNotCopy(run, fileToCopy.absolutePath, "length mismatch after copy")
                     } else {
                         destination.setLastModified(fileToCopy.lastModified())
                     }
                 } catch (e: IOException) {
-                    reportCouldNotCopy(fileToCopy.absolutePath, e.localizedMessage)
+                    reportCouldNotCopy(run, fileToCopy.absolutePath, e.localizedMessage)
                 }
             } else {
                 onCopyDecision(false)
@@ -211,32 +138,34 @@ class DefaultCopyEngine : CopyEngine, Pausable {
                 onProgress = onProgress,
             )
         }
-        maybePreserveSymbolicLinks(preserveSymbolicLinks, from, to)
+        maybePreserveSymbolicLinks(preserveSymbolicLinks, from, to, run)
     }
 
     private fun maybePreserveSymbolicLinks(
         preserveSymbolicLinks: Boolean,
         from: File,
         to: File,
+        run: CopyRun,
     ) {
         if (!preserveSymbolicLinks) return
         symbolicLinkPreserver.preserve(symbolicLinks, from, to) { source, detail ->
-            reportCouldNotCopy(source.absolutePath, detail)
+            reportCouldNotCopy(run, source.absolutePath, detail)
         }
     }
 
-    private fun reportCouldNotCopy(path: String, detail: String?) {
+    private fun reportCouldNotCopy(run: CopyRun, path: String, detail: String?) {
         val message = blockingGetString(Res.string.could_not_copy, path, detail.orEmpty())
-        CopySessionReporter.log(CopySessionReason.CouldNotCopy, message)
+        run.report(CopySessionReason.CouldNotCopy, message)
     }
 
     private fun deleteOrphansInternal(
         sourceDir: File,
         destDir: File,
         ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
     ) {
-        val store = fileStoreFactory()
+        val store = fileStoreFactory(run)
         val files = store.fill(destDir, ignores)
         rememberSymbolicLinksFrom(store)
         if (files == null) {
@@ -249,8 +178,8 @@ class DefaultCopyEngine : CopyEngine, Pausable {
         var processed = 0L
         var lastReported = reportInitialProgress(total, onProgress)
         for (fileToDelete in files) {
-            checkForPause()
-            deleteOrphanEntry(fileToDelete, sourceDir, destDir)
+            run.checkForPause()
+            deleteOrphanEntry(fileToDelete, sourceDir, destDir, run)
             lastReported = reportSteppedProgress(
                 processed = ++processed,
                 total = total,
@@ -259,19 +188,19 @@ class DefaultCopyEngine : CopyEngine, Pausable {
             )
         }
         for (linkToDelete in store.symbolicLinks) {
-            checkForPause()
-            deleteOrphanEntry(linkToDelete, sourceDir, destDir)
+            run.checkForPause()
+            deleteOrphanEntry(linkToDelete, sourceDir, destDir, run)
         }
         for (folder in folders) {
-            checkForPause()
+            run.checkForPause()
             if (!folder.isDirectory) {
                 val message = blockingGetString(Res.string.not_a_directory, folder.absolutePath)
-                CopySessionReporter.log(CopySessionReason.NotADirectory, message)
+                run.report(CopySessionReason.NotADirectory, message)
             } else {
                 val children = folder.list()
                 if (children != null && children.isEmpty()) {
                     if (folder.absoluteFile != destDir.absoluteFile) {
-                        deleteWhileSourceIsAvailable(folder, sourceDir)
+                        deleteWhileSourceIsAvailable(folder, sourceDir, run)
                     }
                 }
             }
@@ -288,24 +217,25 @@ class DefaultCopyEngine : CopyEngine, Pausable {
         destEntry: File,
         sourceDir: File,
         destDir: File,
+        run: CopyRun,
     ) {
         val name = relativePathUnder(destDir, destEntry)
         val sourceEntry = File(sourceDir, name)
         if (!Files.notExists(sourceEntry.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             return
         }
-        deleteWhileSourceIsAvailable(destEntry, sourceDir)
+        deleteWhileSourceIsAvailable(destEntry, sourceDir, run)
     }
 
-    private fun deleteWhileSourceIsAvailable(path: File, sourceDir: File) {
+    private fun deleteWhileSourceIsAvailable(path: File, sourceDir: File, run: CopyRun) {
         if (!hasEntries { Files.newDirectoryStream(sourceDir.toPath()) }) {
-            CopySessionReporter.log(
+            run.report(
                 CopySessionReason.CouldNotDelete,
                 blockingGetString(Res.string.source_missing_or_empty, sourceDir.absolutePath),
             )
             throw CopyCancelledException()
         }
-        deletePath(path)
+        deletePath(path, run)
     }
 
     internal fun hasEntries(openDirectory: () -> DirectoryStream<Path>): Boolean = try {
@@ -316,7 +246,7 @@ class DefaultCopyEngine : CopyEngine, Pausable {
         false
     }
 
-    private fun deletePath(path: File) {
+    private fun deletePath(path: File, run: CopyRun) {
         try {
             Files.delete(path.toPath())
         } catch (e: IOException) {
@@ -325,7 +255,7 @@ class DefaultCopyEngine : CopyEngine, Pausable {
                 path.absolutePath,
                 e.localizedMessage,
             )
-            CopySessionReporter.log(CopySessionReason.CouldNotDelete, message)
+            run.report(CopySessionReason.CouldNotDelete, message)
         }
     }
 
@@ -373,7 +303,7 @@ class DefaultCopyEngine : CopyEngine, Pausable {
     }
 
     @Synchronized
-    private fun mustBeCopied(fileToCopy: File, destination: File): Boolean {
+    private fun mustBeCopied(fileToCopy: File, destination: File, run: CopyRun): Boolean {
         mdFrom.reset()
         if (!destination.exists()) {
             return true
@@ -402,7 +332,7 @@ class DefaultCopyEngine : CopyEngine, Pausable {
             tFrom.join()
             tTo.join()
         } catch (e: InterruptedException) {
-            CopySessionReporter.log(
+            run.report(
                 CopySessionReason.Interrupted,
                 blockingGetString(Res.string.interruption_while_joining_threads),
                 e,
@@ -414,7 +344,7 @@ class DefaultCopyEngine : CopyEngine, Pausable {
             try {
                 destination.setLastModified(fileToCopy.lastModified())
             } catch (e: IllegalArgumentException) {
-                CopySessionReporter.log(
+                run.report(
                     CopySessionReason.CouldNotSetLastModified,
                     blockingGetString(
                         Res.string.could_not_set_last_modified,

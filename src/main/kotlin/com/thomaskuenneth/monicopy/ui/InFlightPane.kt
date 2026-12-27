@@ -53,8 +53,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.thomaskuenneth.monicopy.copy.CopySessionReporter
 import com.thomaskuenneth.monicopy.copy.CopyUiState
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.copy_progress
@@ -95,7 +93,7 @@ private sealed interface OrphanPhaseStatus {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun InFlightPane(uiState: CopyUiState) {
-    val sessionReport by CopySessionReporter.report.collectAsStateWithLifecycle()
+    val sessionReport = uiState.sessionReport
     val paneFade = MoniCopyAnimations.rememberCrossfadeSpec()
     val paneSpatial = MoniCopyAnimations.rememberSpatialSpec()
     val contentFade = MoniCopyAnimations.rememberFadeTransition()

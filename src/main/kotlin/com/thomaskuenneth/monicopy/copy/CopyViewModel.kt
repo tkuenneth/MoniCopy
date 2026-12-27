@@ -25,16 +25,15 @@ import com.thomaskuenneth.monicopy.platform.DirectoryChooser
 import com.thomaskuenneth.monicopy.prepareDestination
 import com.thomaskuenneth.monicopy.validateDirectories
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +61,7 @@ data class CopyUiState(
     val orphanPhaseComplete: Boolean = false,
     val filesCopied: Long = 0,
     val filesSkipped: Long = 0,
+    val sessionReport: CopySessionReport = CopySessionReport(),
 ) {
     val isOperationMode: Boolean
         get() = copyState != CopyState.IDLE
@@ -97,6 +97,9 @@ data class CopyUiState(
     fun withCopyDecision(copied: Boolean): CopyUiState =
         if (copied) copy(filesCopied = filesCopied + 1) else copy(filesSkipped = filesSkipped + 1)
 
+    fun withCopyState(from: CopyState, to: CopyState): CopyUiState =
+        if (copyState == from) copy(copyState = to) else this
+
     fun withClearedOperationUi(copyState: CopyState): CopyUiState = copy(
         copyState = copyState,
         copyProgressPercent = null,
@@ -115,10 +118,13 @@ class CopyViewModel(
     private val engine: CopyEngine,
     private val repository: CopyRepository,
     private val directoryChooser: DirectoryChooser,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val oneRunAtATime = Mutex()
-    private var run: Job? = null
+    private var job: Job? = null
+    private var run: CopyRun? = null
     private val _uiState = MutableStateFlow(CopyUiState())
     val uiState: StateFlow<CopyUiState> = _uiState.asStateFlow()
 
@@ -129,6 +135,7 @@ class CopyViewModel(
     }
 
     override fun onCleared() {
+        run?.cancel()
         repository.saveIgnores(_uiState.value.ignores.map { it.absolutePath })
         super.onCleared()
     }
@@ -195,15 +202,15 @@ class CopyViewModel(
     }
 
     fun recheckDirectories() {
-        viewModelScope.launch(Dispatchers.IO) { checkDirectories() }
+        viewModelScope.launch(ioDispatcher) { checkDirectories() }
     }
 
     fun cancelOperation() {
         when (_uiState.value.copyState) {
             CopyState.COPYING, CopyState.COPY_PAUSED, CopyState.DELETING, CopyState.DELETE_PAUSED -> {
                 run?.cancel()
+                job?.cancel()
                 mutate { it.withClearedOperationUi(CopyState.IDLE) }
-                engine.cancel()
             }
             CopyState.IDLE, CopyState.FINISHED -> Unit
         }
@@ -215,29 +222,33 @@ class CopyViewModel(
                 val settings = _uiState.value
                 val from = settings.sourceDir ?: return
                 val to = settings.destDir ?: return
-                mutate { it.withClearedOperationUi(CopyState.COPYING) }
-                run = viewModelScope.launch(Dispatchers.Default) {
-                    oneRunAtATime.withLock { copyAndDeleteOrphans(from, to, settings) }
+                mutate { it.withClearedOperationUi(CopyState.COPYING).copy(sessionReport = CopySessionReport()) }
+                val newRun = CopyRun { reason, message ->
+                    val time = NanoInstantGenerator.getPreciseInstant()
+                    mutate { it.copy(sessionReport = it.sessionReport.with(reason, message, time)) }
+                }
+                run = newRun
+                job = viewModelScope.launch(defaultDispatcher) {
+                    oneRunAtATime.withLock { copyAndDeleteOrphans(from, to, settings, newRun) }
                 }
             }
-            CopyState.COPYING -> {
-                mutate { it.copy(copyState = CopyState.COPY_PAUSED) }
-            }
-            CopyState.COPY_PAUSED -> {
-                mutate { it.copy(copyState = CopyState.COPYING) }
-                engine.resume()
-            }
-            CopyState.DELETING -> {
-                mutate { it.copy(copyState = CopyState.DELETE_PAUSED) }
-            }
-            CopyState.DELETE_PAUSED -> {
-                mutate { it.copy(copyState = CopyState.DELETING) }
-                engine.resume()
-            }
+            CopyState.COPYING -> pause(CopyState.COPYING, CopyState.COPY_PAUSED)
+            CopyState.COPY_PAUSED -> resume(CopyState.COPY_PAUSED, CopyState.COPYING)
+            CopyState.DELETING -> pause(CopyState.DELETING, CopyState.DELETE_PAUSED)
+            CopyState.DELETE_PAUSED -> resume(CopyState.DELETE_PAUSED, CopyState.DELETING)
             CopyState.FINISHED -> {
                 mutate { it.withClearedOperationUi(CopyState.IDLE) }
             }
         }
+    }
+
+    internal fun pause(from: CopyState, to: CopyState) {
+        if (_uiState.updateAndGet { it.withCopyState(from, to) }.copyState == to) run?.pause()
+    }
+
+    private fun resume(from: CopyState, to: CopyState) {
+        mutate { it.withCopyState(from, to) }
+        run?.resume()
     }
 
     private fun loadPreferences() {
@@ -280,50 +291,48 @@ class CopyViewModel(
         }
     }
 
-    private suspend fun copyAndDeleteOrphans(from: String, to: String, settings: CopyUiState) {
-        val job = currentCoroutineContext().job
+    private suspend fun copyAndDeleteOrphans(from: String, to: String, settings: CopyUiState, run: CopyRun) {
         val validation = validateDirectories(from, to)
         if (!validation.canProceed) {
-            job.mutate { it.withClearedOperationUi(CopyState.IDLE).copy(directoryValidation = validation) }
+            run.mutate { it.withClearedOperationUi(CopyState.IDLE).copy(directoryValidation = validation) }
             return
         }
         val ignores = settings.ignores.map { it.absolutePath }
-        CopySessionReporter.begin()
-        engine.copyStateProvider = { if (job.isActive) _uiState.value.copyState else CopyState.IDLE }
         engine.copy(
             from,
             to,
             ignores,
-            onProgress = { percent -> job.mutate { it.copy(copyProgressPercent = percent) } },
+            run,
+            onProgress = { percent -> run.mutate { it.copy(copyProgressPercent = percent) } },
             onCounts = { files, subfolders ->
-                job.mutate { it.copy(fileCount = files, subfolderCount = subfolders) }
+                run.mutate { it.copy(fileCount = files, subfolderCount = subfolders) }
             },
-            onCopyDecision = { copied -> job.mutate { it.withCopyDecision(copied) } },
+            onCopyDecision = { copied -> run.mutate { it.withCopyDecision(copied) } },
             preserveSymbolicLinks = settings.preserveSymbolicLinks,
         )
-        job.mutate { it.copy(copyPhaseComplete = true) }
+        run.mutate { it.copy(copyPhaseComplete = true) }
         if (settings.deleteOrphans) {
-            job.moveTo(CopyState.DELETING)
+            moveTo(CopyState.DELETING)
             engine.deleteOrphans(
                 from,
                 to,
                 ignores,
-                onProgress = { percent -> job.mutate { it.copy(orphanProgressPercent = percent) } },
+                run,
+                onProgress = { percent -> run.mutate { it.copy(orphanProgressPercent = percent) } },
             )
-            job.mutate { it.copy(orphanPhaseComplete = true) }
+            run.mutate { it.copy(orphanPhaseComplete = true) }
         }
-        job.moveTo(CopyState.FINISHED)
+        moveTo(CopyState.FINISHED)
     }
 
-    private suspend fun Job.moveTo(next: CopyState) {
+    private suspend fun moveTo(next: CopyState) {
         do {
             val current = _uiState.first { !it.isPaused }
-            ensureActive()
         } while (!_uiState.compareAndSet(current, current.copy(copyState = next)))
     }
 
-    private fun Job.mutate(transform: (CopyUiState) -> CopyUiState) {
-        _uiState.update { if (isActive) transform(it) else it }
+    private fun CopyRun.mutate(transform: (CopyUiState) -> CopyUiState) {
+        _uiState.update { if (isCancelled) it else transform(it) }
     }
 
     private fun mutate(transform: (CopyUiState) -> CopyUiState) {

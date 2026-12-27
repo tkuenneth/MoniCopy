@@ -16,7 +16,7 @@
 package com.thomaskuenneth.monicopy.copy
 
 import com.thomaskuenneth.monicopy.platform.DirectoryChooser
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
 
 internal class RecordingCopyRepository(
@@ -61,63 +61,36 @@ internal class RecordingCopyRepository(
 }
 
 internal class ControllableCopyEngine : CopyEngine {
-    val calls = mutableListOf<String>()
-    val copyEntered = CountDownLatch(1)
+    val calls = CopyOnWriteArrayList<String>()
+    val runs = CopyOnWriteArrayList<CopyRun>()
     val copyStarts = Semaphore(0)
-    val copyFinished = CountDownLatch(1)
-    val deleteEntered = CountDownLatch(1)
-    private val copyGate = CountDownLatch(1)
-    private val deleteGate = CountDownLatch(1)
-    var blockCopy = false
-    var stopsOnCancel = true
+    var duringFirstCopy: () -> Unit = {}
+    var duringDelete: () -> Unit = {}
     var copyDecisions = emptyList<Boolean>()
-    var blockDelete = false
-    var resumeCount = 0
-    var cancelCount = 0
+    var issues = emptyList<Pair<CopySessionReason, String>>()
     var lastPreserveSymbolicLinks: Boolean? = null
     @Volatile
     var firstOnCounts: ((fileCount: Long, subfolderCount: Long) -> Unit)? = null
 
-    override var copyStateProvider: () -> CopyState = { CopyState.IDLE }
-
-    override fun resume() {
-        resumeCount++
-    }
-
-    override fun cancel() {
-        cancelCount++
-        if (stopsOnCancel) {
-            copyGate.countDown()
-            deleteGate.countDown()
-        }
-    }
-
     override fun copy(
         fromPath: String,
         toPath: String,
         ignores: List<String>,
-    ) {
-        copyEntered.countDown()
-        copyStarts.release()
-        if (blockCopy) {
-            copyGate.await()
-        }
-        calls += "copy"
-        copyFinished.countDown()
-    }
-
-    override fun copy(
-        fromPath: String,
-        toPath: String,
-        ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
         onCounts: (fileCount: Long, subfolderCount: Long) -> Unit,
         onCopyDecision: (copied: Boolean) -> Unit,
         preserveSymbolicLinks: Boolean,
     ) {
+        runs += run
         lastPreserveSymbolicLinks = preserveSymbolicLinks
-        if (firstOnCounts == null) firstOnCounts = onCounts
-        copy(fromPath, toPath, ignores)
+        calls += "copy"
+        copyStarts.release()
+        if (firstOnCounts == null) {
+            firstOnCounts = onCounts
+            duringFirstCopy()
+        }
+        issues.forEach { (reason, message) -> run.report(reason, message) }
         copyDecisions.forEach(onCopyDecision)
         onProgress(100)
     }
@@ -126,30 +99,13 @@ internal class ControllableCopyEngine : CopyEngine {
         sourcePath: String,
         destPath: String,
         ignores: List<String>,
-    ) {
-        deleteEntered.countDown()
-        if (blockDelete) {
-            deleteGate.await()
-        }
-        calls += "deleteOrphans"
-    }
-
-    override fun deleteOrphans(
-        sourcePath: String,
-        destPath: String,
-        ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
     ) {
-        deleteOrphans(sourcePath, destPath, ignores)
+        runs += run
+        calls += "deleteOrphans"
+        duringDelete()
         onProgress(100)
-    }
-
-    fun releaseCopy() {
-        copyGate.countDown()
-    }
-
-    fun releaseDelete() {
-        deleteGate.countDown()
     }
 }
 
@@ -167,4 +123,3 @@ internal class ScriptedDirectoryChooser : DirectoryChooser {
         return results.removeFirstOrNull()
     }
 }
-

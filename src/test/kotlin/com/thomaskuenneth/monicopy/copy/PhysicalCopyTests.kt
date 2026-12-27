@@ -27,7 +27,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.createDirectories
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
@@ -45,17 +44,15 @@ val PhysicalCopyTests by testSuite(
             val fullBuffer = randomBytes(TestIoSizes.exact)
             val pastBuffer = randomBytes(TestIoSizes.justOver)
 
-            val source = directory.resolve("source").also { it.createDirectories() }
-            val dest = directory.resolve("dest").also { it.createDirectories() }
+            val ws = CopyEngineWorkspace(directory)
+            val source = ws.source
+            val dest = ws.dest
             source.resolve("half.bin").writeBytes(halfBuffer)
             source.resolve("under.bin").writeBytes(underBuffer)
             source.resolve("full.bin").writeBytes(fullBuffer)
             source.resolve("past.bin").writeBytes(pastBuffer)
 
-            val engine = DefaultCopyEngine().apply {
-                copyStateProvider = { CopyState.COPYING }
-            }
-            engine.copy(source.toString(), dest.toString(), emptyList())
+            ws.copy()
 
             val files = listOf(
                 "half.bin" to halfBuffer,

@@ -16,40 +16,22 @@
 package com.thomaskuenneth.monicopy.copy
 
 interface CopyEngine {
-    var copyStateProvider: () -> CopyState
-    fun resume()
-    fun cancel()
-
     fun copy(
         fromPath: String,
         toPath: String,
         ignores: List<String>,
-    )
-
-    fun copy(
-        fromPath: String,
-        toPath: String,
-        ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
         onCounts: (fileCount: Long, subfolderCount: Long) -> Unit,
         onCopyDecision: (copied: Boolean) -> Unit,
-        preserveSymbolicLinks: Boolean = true,
-    ) {
-        copy(fromPath, toPath, ignores)
-    }
-
-    fun deleteOrphans(
-        sourcePath: String,
-        destPath: String,
-        ignores: List<String>,
+        preserveSymbolicLinks: Boolean,
     )
 
     fun deleteOrphans(
         sourcePath: String,
         destPath: String,
         ignores: List<String>,
+        run: CopyRun,
         onProgress: (Int) -> Unit,
-    ) {
-        deleteOrphans(sourcePath, destPath, ignores)
-    }
+    )
 }

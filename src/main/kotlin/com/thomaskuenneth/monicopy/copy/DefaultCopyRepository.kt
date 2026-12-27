@@ -19,12 +19,10 @@ import org.koin.core.annotation.Single
 import java.io.File
 import java.util.prefs.Preferences
 
-// Keep former jvm.copy Preferences node so existing installs retain settings.
-private val prefs: Preferences =
-    Preferences.userRoot().node("com/thomaskuenneth/monicopy/jvm/copy")
-
 @Single
-class DefaultCopyRepository : CopyRepository {
+class DefaultCopyRepository(
+    private val prefs: Preferences = Preferences.userRoot().node("com/thomaskuenneth/monicopy/jvm/copy"),
+) : CopyRepository {
     override fun load(): CopyPreferences {
         return CopyPreferences(
             deleteOrphans = prefs.getBoolean(DELETE_ORPHANS, false),

@@ -84,7 +84,7 @@ private class RecordingAppRepository : AppRepository {
     }
 }
 
-private class FixedPlatformInfo : PlatformInfo {
+internal class FixedPlatformInfo : PlatformInfo {
     override val platformName: String = "test"
     override val appVersion: String = "0.0.0"
     override val appBuildVersion: String = "0"
