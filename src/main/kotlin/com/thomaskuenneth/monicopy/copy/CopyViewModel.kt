@@ -18,7 +18,6 @@ package com.thomaskuenneth.monicopy.copy
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.thomaskuenneth.monicopy.DirectoryValidationResult
-import com.thomaskuenneth.monicopy.blockingGetString
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.add_ignored_directory
 import com.thomaskuenneth.monicopy.platform.DirectoryChooser
@@ -37,6 +36,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.jetbrains.compose.resources.StringResource
 import org.koin.core.annotation.KoinViewModel
 
 enum class CopyState {
@@ -124,6 +124,7 @@ class CopyViewModel(
 
     private val oneRunAtATime = Mutex()
     private var job: Job? = null
+    private var choosing: Job? = null
     private var run: CopyRun? = null
     private val _uiState = MutableStateFlow(CopyUiState())
     val uiState: StateFlow<CopyUiState> = _uiState.asStateFlow()
@@ -141,10 +142,8 @@ class CopyViewModel(
     }
 
     fun addIgnore() {
-        val title = blockingGetString(Res.string.add_ignored_directory)
-        val result = directoryChooser.chooseDirectory(title, _uiState.value.sourceDir)
-        if (result != null) {
-            val directory = File(result)
+        chooseDirectory(Res.string.add_ignored_directory, _uiState.value.sourceDir) { path ->
+            val directory = File(path)
             mutate { state ->
                 if (directory in state.ignores) state else state.copy(ignores = state.ignores + directory)
             }
@@ -184,9 +183,13 @@ class CopyViewModel(
     }
 
     fun selectDirectory(role: DirectoryRole) {
-        val title = blockingGetString(role.title)
-        directoryChooser.chooseDirectory(title, _uiState.value.directory(role))?.let { path ->
-            selectRecentDirectory(role, path)
+        chooseDirectory(role.title, _uiState.value.directory(role)) { path -> selectRecentDirectory(role, path) }
+    }
+
+    private fun chooseDirectory(title: StringResource, initialPath: String?, onChosen: (String) -> Unit) {
+        if (choosing?.isActive == true) return
+        choosing = viewModelScope.launch {
+            directoryChooser.chooseDirectory(title, initialPath)?.let(onChosen)
         }
     }
 

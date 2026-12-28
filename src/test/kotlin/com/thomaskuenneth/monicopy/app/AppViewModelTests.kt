@@ -60,6 +60,19 @@ val AppViewModelTests by testSuite {
         }
     }
 
+    test("the Mac title bar follows the color scheme of the app") {
+        val appearances = ColorSchemeMode.entries.associateWith { it.macAppearance() }
+
+        assertEquals(
+            mapOf(
+                ColorSchemeMode.System to "system",
+                ColorSchemeMode.Light to "NSAppearanceNameAqua",
+                ColorSchemeMode.Dark to "NSAppearanceNameDarkAqua",
+            ),
+            appearances,
+        )
+    }
+
     test("the release notes open at the very first start") {
         assertEquals(SheetVisibility.Visible, viewModelAfter(lastShownInVersion = 0).uiState.value.whatsNewVisibility)
     }

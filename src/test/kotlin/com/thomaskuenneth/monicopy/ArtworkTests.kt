@@ -25,14 +25,14 @@ import kotlin.test.assertEquals
 val ArtworkTests by testSuite {
     temporaryDirectoryFixture().asParameterForEach {
         test("the icon script draws the committed SVG files byte for byte") { directory ->
-            runIconScript(directory, "--drawing-only")
+            runScript(ICON_SCRIPT, directory, "--drawing-only")
 
             assertWritesCommittedFiles(directory, "artwork/app_icon.svg", ".idea/icon.svg")
         }
 
         if (File(INKSCAPE).exists()) {
             test("the icon script makes the committed icons from the drawing byte for byte") { directory ->
-                runIconScript(directory)
+                runScript(ICON_SCRIPT, directory)
 
                 assertWritesCommittedFiles(
                     directory,
@@ -43,14 +43,30 @@ val ArtworkTests by testSuite {
                 )
             }
         }
+
+        if (listOf("rsvg-convert", "magick").all { File(HOMEBREW, it).exists() }) {
+            test("the preview script draws the committed GitHub preview byte for byte") { directory ->
+                runScript("artwork/render_github_preview.py", directory)
+
+                assertWritesCommittedFiles(directory, "artwork/GitHub social media preview.png")
+            }
+
+            test("the disk image script draws the committed background byte for byte") { directory ->
+                runScript("artwork/render_dmg_background.py", directory)
+
+                assertWritesCommittedFiles(directory, "artwork/dmg-background.png")
+            }
+        }
     }
 }
 
+private const val ICON_SCRIPT = "artwork/render_app_icon.py"
 private const val INKSCAPE = "/Applications/Inkscape.app"
-private const val TOOL_DIRECTORIES = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+private const val HOMEBREW = "/opt/homebrew/bin"
+private const val TOOL_DIRECTORIES = "$HOMEBREW:/usr/local/bin:/usr/bin:/bin"
 
-private fun runIconScript(directory: Path, vararg options: String) {
-    val python = ProcessBuilder("python3", "-I", "artwork/render_app_icon.py", directory.toString(), *options)
+private fun runScript(script: String, directory: Path, vararg options: String) {
+    val python = ProcessBuilder("python3", "-I", script, directory.toString(), *options)
         .redirectErrorStream(true)
         .apply { environment()["PATH"] = TOOL_DIRECTORIES }
         .start()

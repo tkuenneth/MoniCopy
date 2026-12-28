@@ -18,6 +18,7 @@ package com.thomaskuenneth.monicopy.copy
 import com.thomaskuenneth.monicopy.platform.DirectoryChooser
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
+import org.jetbrains.compose.resources.StringResource
 
 internal class RecordingCopyRepository(
     private val preferences: CopyPreferences,
@@ -113,6 +114,7 @@ internal class ControllableCopyEngine : CopyEngine {
 }
 
 internal class ScriptedDirectoryChooser : DirectoryChooser {
+    var whileOpen: suspend () -> Unit = {}
     private val results = mutableListOf<String?>()
     var requestCount = 0
         private set
@@ -121,8 +123,9 @@ internal class ScriptedDirectoryChooser : DirectoryChooser {
         results.addAll(paths)
     }
 
-    override fun chooseDirectory(title: String, initialPath: String?): String? {
+    override suspend fun chooseDirectory(title: StringResource, initialPath: String?): String? {
         requestCount++
+        whileOpen()
         return results.removeFirstOrNull()
     }
 }

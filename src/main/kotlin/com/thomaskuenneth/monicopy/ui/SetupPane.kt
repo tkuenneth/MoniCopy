@@ -15,8 +15,6 @@
  */
 package com.thomaskuenneth.monicopy.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,17 +27,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
@@ -52,13 +51,12 @@ import androidx.compose.material3.adaptive.layout.SupportingPaneScaffold
 import androidx.compose.material3.adaptive.layout.SupportingPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation.rememberSupportingPaneScaffoldNavigator
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.thomaskuenneth.monicopy.NavigationState
@@ -182,7 +180,7 @@ private fun DirectoriesPane(
         )
         if (showIgnoredDirectoriesButton) {
             Spacer(Modifier.height(UIConstants.PREFERRED_VERTICAL_PADDING))
-            TextButton(onClick = onShowIgnoredDirectories) {
+            TextButton(onClick = onShowIgnoredDirectories, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.ignored_directories))
             }
         }
@@ -227,36 +225,43 @@ private fun IgnoredDirectoriesPane(
             horizontalArrangement = Arrangement.spacedBy(UIConstants.PREFERRED_HORIZONTAL_PADDING),
         ) {
             if (showBackButton && navigationState.canNavigateBack) {
-                OutlinedIconButton(
-                    onClick = navigationState.navigateBack,
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                    colors = IconButtonDefaults.outlinedIconButtonColors(),
-                ) {
-                    Icon(
-                        imageVector = vectorResource(Res.drawable.ic_arrow_back),
-                        contentDescription = stringResource(Res.string.back),
-                        modifier = Modifier.size(ButtonDefaults.IconSize),
-                    )
+                val back = stringResource(Res.string.back)
+                WithPlainTooltip(text = back) {
+                    OutlinedIconButton(
+                        onClick = navigationState.navigateBack,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = vectorResource(Res.drawable.ic_arrow_back),
+                            contentDescription = back,
+                        )
+                    }
                 }
             }
-            Text(stringResource(Res.string.ignored_directories))
+            Text(
+                text = stringResource(Res.string.ignored_directories),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
         }
         Row(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(UIConstants.PREFERRED_HORIZONTAL_PADDING),
         ) {
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(CardDefaults.outlinedCardBorder(), MaterialTheme.shapes.medium),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
-                items(uiState.ignores, key = { it.absolutePath }) { directory ->
+                itemsIndexed(
+                    items = uiState.ignores,
+                    key = { _, directory -> directory.absolutePath },
+                    contentType = { _, _ -> File::class },
+                ) { index, directory ->
                     IgnoredDirectoryListItem(
                         directory = directory,
                         selected = directory in uiState.selectedIgnores,
+                        index = index,
+                        count = uiState.ignores.size,
                         onClick = { viewModel.toggleIgnoreSelection(directory) },
                     )
                 }
@@ -265,14 +270,16 @@ private fun IgnoredDirectoriesPane(
                 modifier = Modifier.width(120.dp).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(UIConstants.SMALL_VERTICAL_PADDING),
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = viewModel::addIgnore,
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(Res.string.add_ignore))
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = viewModel::removeSelectedIgnores,
+                    shapes = ButtonDefaults.shapes(),
                     enabled = uiState.selectedIgnores.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -283,54 +290,24 @@ private fun IgnoredDirectoriesPane(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun IgnoredDirectoryListItem(
     directory: File,
     selected: Boolean,
+    index: Int,
+    count: Int,
     onClick: () -> Unit,
 ) {
-    val parentPath = directory.parent
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val pathColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(value = selected, onValueChange = { onClick() })
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    Color.Transparent
-                },
-            )
-            .padding(
-                horizontal = UIConstants.SMALL_HORIZONTAL_PADDING,
-                vertical = UIConstants.SMALL_VERTICAL_PADDING,
-            ),
+    SegmentedListItem(
+        checked = selected,
+        onCheckedChange = { onClick() },
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        supportingContent = directory.parent?.let { path ->
+            { Text(text = path, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        },
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Text(
-            text = directory.name,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = contentColor,
-        )
-        if (parentPath != null) {
-            Text(
-                text = parentPath,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = pathColor,
-            )
-        }
+        Text(text = directoryChipLabel(directory.path), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

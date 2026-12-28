@@ -30,10 +30,12 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
+import com.thomaskuenneth.monicopy.app.AppRepository
 import com.thomaskuenneth.monicopy.app.AppViewModel
 import com.thomaskuenneth.monicopy.app.WindowPreferences
 import com.thomaskuenneth.monicopy.app.WindowRepository
 import com.thomaskuenneth.monicopy.app.WindowStateCalculator
+import com.thomaskuenneth.monicopy.app.macAppearance
 import com.thomaskuenneth.monicopy.di.MoniCopyKoinApp
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.app_icon
@@ -50,7 +52,8 @@ import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 
 fun main() {
-    startKoin<MoniCopyKoinApp>()
+    val koin = startKoin<MoniCopyKoinApp>().koin
+    System.setProperty("apple.awt.application.appearance", koin.get<AppRepository>().getColorSchemeMode().macAppearance())
     val screenDevice = GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
     val configuration = screenDevice.defaultConfiguration
     val insets = Toolkit.getDefaultToolkit().getScreenInsets(configuration)

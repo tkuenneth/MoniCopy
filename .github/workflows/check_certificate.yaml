@@ -1,0 +1,38 @@
+name: Check certificate
+on:
+  workflow_dispatch:
+
+jobs:
+    check-certificate:
+        runs-on: macos-latest
+        steps:
+        - name: Setup keychain, certificates and passwords
+          env: 
+              MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+              MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          run: |
+              echo $MACOS_CERTIFICATE | base64 --decode > certificate.p12
+              security create-keychain -p ${{ secrets.KEYCHAIN_PASSWORD }} build.keychain
+              security default-keychain -s build.keychain
+              security unlock-keychain -p ${{ secrets.KEYCHAIN_PASSWORD }} build.keychain
+              security import certificate.p12 -k build.keychain -P $MACOS_CERTIFICATE_PASSWORD -T /usr/bin/codesign
+              security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ${{ secrets.KEYCHAIN_PASSWORD }} build.keychain
+        - name: Sign a test file with the certificate
+          run: |
+            IDENTITY="Developer ID Application: Thomas Kuenneth (5DM49G5542)"
+            security find-certificate -c "$IDENTITY" -p build.keychain | openssl x509 -noout -subject -issuer -enddate
+            cp /usr/bin/true signed
+            codesign --force --timestamp --options runtime --sign "$IDENTITY" signed
+            codesign --verify --strict --verbose=2 signed
+        - name: Log in to the notarization service
+          env:
+            PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
+            PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
+            PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
+          run: |
+            if OUTPUT=$(xcrun notarytool history --apple-id "$PROD_MACOS_NOTARIZATION_APPLE_ID" --team-id "$PROD_MACOS_NOTARIZATION_TEAM_ID" --password "$PROD_MACOS_NOTARIZATION_PWD" 2>&1); then
+              echo "Login accepted"
+            else
+              echo "$OUTPUT"
+              exit 1
+            fi

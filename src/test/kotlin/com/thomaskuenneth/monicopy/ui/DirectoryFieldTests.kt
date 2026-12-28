@@ -161,14 +161,14 @@ val DirectoryFieldTests by testSuite(compartment = { TestCompartment.RealTime })
 
             test("hovering the clear button shows its tooltip") {
                 directoryFieldTest(role, PATH) {
-                    clearButton().assertShowsTooltipOnHover(clearLabel)
+                    assertShowsTooltipOnHover(clearButton(), clearLabel)
                 }
             }
 
             for (path in listOf(PATH, null)) {
                 test("hovering the field shows its tooltip when the path is ${path ?: "not set"}") {
                     directoryFieldTest(role, path) {
-                        field().assertShowsTooltipOnHover(title)
+                        assertShowsTooltipOnHover(field(), title)
                     }
                 }
             }
@@ -242,11 +242,11 @@ private class DirectoryFieldScope(
     fun clearButton(): SemanticsNodeInteraction = onNodeWithContentDescription(clearLabel)
 
     fun nextControl(): SemanticsNodeInteraction = onNodeWithText(NEXT_CONTROL)
+}
 
-    fun SemanticsNodeInteraction.assertShowsTooltipOnHover(tooltip: String) {
-        performMouseInput { enter(center) }
-        waitUntil { onAllNodes(hasText(tooltip)).fetchSemanticsNodes().isNotEmpty() }
-    }
+internal fun ComposeUiTest.assertShowsTooltipOnHover(node: SemanticsNodeInteraction, tooltip: String) {
+    node.performMouseInput { enter(center) }
+    waitUntil { onAllNodes(hasText(tooltip)).fetchSemanticsNodes().isNotEmpty() }
 }
 
 private fun minimumInteractiveComponentSize(): Dp {

@@ -32,7 +32,9 @@ import com.mikepenz.aboutlibraries.ui.compose.m3.style.m3VariantColors
 import com.mikepenz.aboutlibraries.ui.compose.produceLibraries
 import com.mikepenz.aboutlibraries.ui.compose.variant.LibraryDetailMode
 import com.thomaskuenneth.monicopy.generated.resources.Res
+import com.thomaskuenneth.monicopy.generated.resources.close
 import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalResourceApi::class)
 @Composable
@@ -58,6 +60,7 @@ fun OpenSourceLicensesSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f),
             detailMode = LibraryDetailMode.Dialog,
+            licenseDialogConfirmText = stringResource(Res.string.close),
             colors = LibraryDefaults.libraryColors(
                 libraryBackgroundColor = sheetColor,
             ),

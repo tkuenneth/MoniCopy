@@ -95,6 +95,7 @@ fun SessionReportPane(
             modifier = Modifier
                 .padding(bottom = UIConstants.PREFERRED_VERTICAL_PADDING)
                 .semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
         )
         Surface(
             modifier = Modifier

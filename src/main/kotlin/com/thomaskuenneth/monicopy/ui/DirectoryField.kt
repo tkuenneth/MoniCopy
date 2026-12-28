@@ -104,7 +104,7 @@ internal fun DirectoryField(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WithPlainTooltip(
+internal fun WithPlainTooltip(
     text: String,
     content: @Composable () -> Unit,
 ) {

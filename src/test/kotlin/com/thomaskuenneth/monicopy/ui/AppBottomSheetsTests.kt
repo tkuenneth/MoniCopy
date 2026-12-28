@@ -20,13 +20,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
@@ -47,6 +50,7 @@ import com.thomaskuenneth.monicopy.app.DefaultAppRepository
 import com.thomaskuenneth.monicopy.app.FixedPlatformInfo
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.about_copyright
+import com.thomaskuenneth.monicopy.generated.resources.close
 import com.thomaskuenneth.monicopy.generated.resources.dark
 import com.thomaskuenneth.monicopy.generated.resources.preserve_symbolic_links
 import com.thomaskuenneth.monicopy.generated.resources.show_extended_about_dialog
@@ -73,13 +77,14 @@ val AppBottomSheetsTests by testSuite(compartment = { TestCompartment.RealTime }
 
         runComposeUiTest {
             showSheets(preferences, linkChanges::add) { showSettingsSheet(true) }
-            onNodeWithText(system).assertIsSelected()
+            onNodeWithText(system).assertIsOn().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
 
             onNodeWithText(dark).performClick()
             onNodeWithText(extendedAbout).performClick()
             onNodeWithText(preserveLinks).performClick()
 
-            onNodeWithText(dark).assertIsSelected()
+            onNodeWithText(dark).assertIsOn()
+            onNodeWithText(extendedAbout).assertIsOn()
             val stored = DefaultAppRepository(preferences)
             assertEquals(ColorSchemeMode.Dark, stored.getColorSchemeMode())
             assertTrue(stored.getShowExtendedAboutDialog())
@@ -99,11 +104,18 @@ val AppBottomSheetsTests by testSuite(compartment = { TestCompartment.RealTime }
         }
     }
 
-    test("the open source licenses list the libraries of the app") {
+    test("clicking a library opens its license, and Close returns to the list") {
+        val close = getString(Res.string.close)
+
         runComposeUiTest {
             showSheets { showOpenSourceLicenses(true) }
-
             waitUntilAtLeastOneExists(hasText(FIRST_LIBRARY), TIMEOUT_MILLIS)
+
+            onNodeWithText(FIRST_LIBRARY).performClick()
+            onNodeWithText(close).performClick()
+
+            onNodeWithText(close).assertDoesNotExist()
+            onNodeWithText(FIRST_LIBRARY).assertIsDisplayed()
         }
     }
 

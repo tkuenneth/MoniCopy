@@ -6,6 +6,7 @@
     <string name="pause">Pause</string>
     <string name="action_continue">Continue</string>
     <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
     <string name="finish">Finish</string>
     <string name="could_not_copy">Could not copy %1$s: %2$s</string>
     <string name="could_not_delete">Could not delete %1$s (%2$s)</string>

@@ -55,6 +55,14 @@ jobs:
           java-version: 21
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+      - name: Renew the list of open source licenses
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./gradlew exportLibraryDefinitions "-Pgithub.pat=$GH_TOKEN"
+      - name: Check the list of open source licenses
+        shell: bash
+        run: ./gradlew test --tests '*ShippedLicenseTests*'
       - name: Run packageReleaseMsi with Gradle Wrapper
         run: ./gradlew packageReleaseMsi
       - run: Compress-Archive -Path ./build/compose/binaries/main-release/msi/*.msi -Destination ./monicopy_windows.zip
@@ -79,6 +87,14 @@ jobs:
           java-version: 21
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+      - name: Renew the list of open source licenses
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./gradlew exportLibraryDefinitions "-Pgithub.pat=$GH_TOKEN"
+      - name: Check the list of open source licenses
+        shell: bash
+        run: ./gradlew test --tests '*ShippedLicenseTests*'
       - name: Setup keychain, certificates and passwords
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -109,12 +125,21 @@ jobs:
           echo "Attach staple"
           xcrun stapler staple "$PATH_TO_APP"
           echo "Create .dmg"
+          git clone --depth 1 --branch v1.3.0 https://github.com/create-dmg/create-dmg.git tools/create-dmg
           mkdir dmg
           cp -R "$PATH_TO_APP" dmg
-          cd dmg
-          ln -s /Applications/ Applications
-          cd ..
-          hdiutil create -volname MoniCopy -srcfolder dmg -ov -format UDZO MoniCopy.dmg
+          tools/create-dmg/create-dmg \
+            --volname "MoniCopy" \
+            --volicon artwork/MoniCopy.icns \
+            --background artwork/dmg-background.png \
+            --window-pos 200 120 \
+            --window-size 800 400 \
+            --icon-size 100 \
+            --icon "MoniCopy.app" 200 140 \
+            --hide-extension "MoniCopy.app" \
+            --app-drop-link 600 135 \
+            MoniCopy.dmg \
+            dmg
           ditto -c -k MoniCopy.dmg /Users/runner/work/MoniCopy/MoniCopy/monicopy_macos.zip
       - name: Upload asset
         uses: actions/upload-artifact@v7

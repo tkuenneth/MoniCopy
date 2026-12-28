@@ -38,6 +38,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
@@ -46,6 +47,7 @@ import kotlinx.coroutines.withTimeout
 val CopyViewModelTests by testSuite(
     compartment = {
         TestCompartment.MainDispatcher(
+            mainDispatcher = StandardTestDispatcher(),
             testConfig = TestConfig.testScope(isEnabled = false),
         )
     },
@@ -315,6 +317,7 @@ val CopyViewModelTests by testSuite(
             harness.directoryChooser.enqueue(ignorePath)
 
             harness.viewModel.addIgnore()
+            harness.runUntilIdle()
 
             assertEquals(1, harness.viewModel.uiState.value.ignores.size)
             assertEquals(ignorePath, harness.viewModel.uiState.value.ignores.single().absolutePath)
@@ -326,6 +329,16 @@ val CopyViewModelTests by testSuite(
 
             assertTrue(harness.viewModel.uiState.value.ignores.isEmpty())
             assertEquals(listOf(listOf(ignorePath), emptyList()), harness.repository.savedIgnores)
+        }
+
+        test("a second click does not open a second folder dialog") { harness ->
+            harness.directoryChooser.whileOpen = { awaitCancellation() }
+
+            harness.viewModel.selectDirectory(DirectoryRole.Source)
+            harness.viewModel.addIgnore()
+            harness.runUntilIdle()
+
+            assertEquals(1, harness.directoryChooser.requestCount)
         }
 
         test("FINISHED action returns to IDLE") { harness ->
@@ -342,6 +355,7 @@ val CopyViewModelTests by testSuite(
             val ignored = harness.directory.createSubdirectory("ignored")
             harness.directoryChooser.enqueue(ignored)
             harness.viewModel.addIgnore()
+            harness.runUntilIdle()
 
             harness.viewModel.onActionButtonClick()
 
@@ -382,6 +396,7 @@ val CopyViewModelTests by testSuite(
                     harness.directoryChooser.enqueue(picked)
 
                     harness.viewModel.selectDirectory(role)
+                    harness.runUntilIdle()
 
                     assertEquals(picked, harness.viewModel.uiState.value.directory(role))
                     assertEquals(other, harness.viewModel.uiState.value.directory(role.other))
@@ -394,6 +409,7 @@ val CopyViewModelTests by testSuite(
                     harness.directoryChooser.enqueue(null)
 
                     harness.viewModel.selectDirectory(role)
+                    harness.runUntilIdle()
 
                     assertEquals(1, harness.directoryChooser.requestCount)
                     assertEquals(before, harness.viewModel.uiState.value.directory(role))
@@ -429,6 +445,7 @@ val CopyViewModelTests by testSuite(
                     harness.directoryChooser.enqueue(picked)
 
                     harness.viewModel.selectDirectory(role)
+                    harness.runUntilIdle()
 
                     assertEquals(picked, harness.viewModel.uiState.value.directory(role))
                     assertEquals(listOf(null, picked), harness.repository.savedDirectories(role))
@@ -466,6 +483,7 @@ val CopyViewModelTests by testSuite(
                     harness.directoryChooser.enqueue(picked)
 
                     harness.viewModel.selectDirectory(role)
+                    harness.runUntilIdle()
 
                     val expected = listOf(picked) + initial
                     assertEquals(expected, harness.viewModel.uiState.value.history(role))
@@ -500,6 +518,7 @@ val CopyViewModelTests by testSuite(
                     harness.directoryChooser.enqueue(harness.directory.createSubdirectory("picked-$role"))
 
                     harness.viewModel.selectDirectory(role)
+                    harness.runUntilIdle()
 
                     assertEquals(listOf(previous), harness.viewModel.uiState.value.recentDirectories(role))
                 }

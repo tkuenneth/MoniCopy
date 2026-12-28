@@ -15,6 +15,8 @@
  */
 package com.thomaskuenneth.monicopy.platform
 
+import org.jetbrains.compose.resources.StringResource
+
 interface DirectoryChooser {
-    fun chooseDirectory(title: String, initialPath: String?): String?
+    suspend fun chooseDirectory(title: StringResource, initialPath: String?): String?
 }

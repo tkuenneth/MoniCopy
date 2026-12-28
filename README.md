@@ -18,5 +18,8 @@ MoniCopy only copies new and changed files.
 ### Gradle cheat sheet
 
 - Run tests, including the Compose UI tests: `./gradlew test`
+- Renew the list of open source licenses after a library change (needs the GitHub CLI): `./gradlew exportLibraryDefinitions -Pgithub.pat=$(gh auth token)`
 - Regenerate the app icon (macOS, needs Inkscape and ImageMagick): `python3 artwork/render_app_icon.py`
+- Regenerate the GitHub social media preview (needs librsvg and ImageMagick): `python3 artwork/render_github_preview.py`
+- Regenerate the DMG background (needs librsvg and ImageMagick): `python3 artwork/render_dmg_background.py`
 - Update the README screenshots and the animated GIF (macOS, needs screen recording and accessibility permission for the terminal): `scripts/capture-screenshots.sh`

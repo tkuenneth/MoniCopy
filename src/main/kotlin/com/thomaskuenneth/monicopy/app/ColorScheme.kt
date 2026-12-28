@@ -37,3 +37,9 @@ fun colorScheme(colorSchemeMode: ColorSchemeMode): ColorScheme = when (colorSche
     true -> darkColorScheme()
     false -> lightColorScheme()
 }
+
+fun ColorSchemeMode.macAppearance(): String = when (this) {
+    ColorSchemeMode.System -> "system"
+    ColorSchemeMode.Light -> "NSAppearanceNameAqua"
+    ColorSchemeMode.Dark -> "NSAppearanceNameDarkAqua"
+}

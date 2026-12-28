@@ -18,15 +18,14 @@
 package com.thomaskuenneth.monicopy.ui
 
 import androidx.compose.material3.DividerDefaults
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -35,12 +34,14 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,7 @@ import com.thomaskuenneth.monicopy.copy.ScriptedDirectoryChooser
 import com.thomaskuenneth.monicopy.createSubdirectory
 import com.thomaskuenneth.monicopy.generated.resources.Res
 import com.thomaskuenneth.monicopy.generated.resources.add_ignore
+import com.thomaskuenneth.monicopy.generated.resources.back
 import com.thomaskuenneth.monicopy.generated.resources.cannot_read
 import com.thomaskuenneth.monicopy.generated.resources.copy_all_files_and_folders_inside
 import com.thomaskuenneth.monicopy.generated.resources.delete_orphaned_files
@@ -127,6 +129,17 @@ val MoniCopyScreenTests by testSuite(compartment = { TestCompartment.RealTime })
             onNodeWithText(labels.add).assertExists()
 
             onAllNodes(isFocused()).assertCountEquals(0)
+        }
+    }
+
+    test("in a small window the ignored directories have a heading and a Back button with a tooltip") {
+        val back = getString(Res.string.back)
+
+        moniCopyScreenTest(MINIMUM_WINDOW) {
+            onNodeWithText(labels.ignoredDirectories).performClick()
+
+            onNode(hasText(labels.ignoredDirectories) and isHeading()).assertIsDisplayed()
+            assertShowsTooltipOnHover(onNodeWithContentDescription(back), back)
         }
     }
 
@@ -207,14 +220,14 @@ private suspend fun moniCopyScreenTest(
         directoryChooser = ScriptedDirectoryChooser(),
     )
     beforeContent()
-    runComposeUiTest {
+    val navigationState = NavigationState()
+    runDesktopComposeUiTest(windowSize.width.value.toInt(), windowSize.height.value.toInt()) {
         setContent {
             val uiState by viewModel.uiState.collectAsState()
             MoniCopyScreen(
                 uiState = uiState,
                 viewModel = viewModel,
-                navigationState = NavigationState(),
-                modifier = Modifier.size(windowSize),
+                navigationState = navigationState,
             )
         }
         MoniCopyScreenScope(this, labels).block()

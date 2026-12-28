@@ -63,6 +63,7 @@ dependencies {
     implementation(libs.compose.adaptive.navigation)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.aboutlibraries.compose.m3)
+    implementation(libs.filekit.dialogs)
     testImplementation(libs.testballoon.framework.core)
     testImplementation(libs.compose.ui.test)
     testImplementation(kotlin("test"))
@@ -111,15 +112,13 @@ val generateAboutLibrariesConfig = tasks.register<GenerateAboutLibrariesConfig>(
 aboutLibraries {
     collect {
         configPath = generateAboutLibrariesConfig.flatMap { it.config }
+        fetchRemoteLicense = true
+        gitHubApiToken = providers.gradleProperty("github.pat")
     }
     export {
         prettyPrint = true
         outputFile = file("src/main/composeResources/files/aboutlibraries.json")
     }
-}
-
-tasks.named("copyNonXmlValueResourcesForMain").configure {
-    dependsOn("exportLibraryDefinitions")
 }
 
 tasks.withType<Test>().configureEach {
@@ -141,6 +140,7 @@ compose.desktop {
         jvmArgs("-Xms1g")
         buildTypes.release.proguard {
             optimize.set(false)
+            configurationFiles.from(project.file("proguard-rules.pro"))
         }
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
@@ -172,6 +172,7 @@ compose.desktop {
                 shortcut = true
             }
             linux {
+                modules("jdk.security.auth")
                 iconFile.set(project.file("src/main/composeResources/drawable/app_icon.png"))
             }
         }

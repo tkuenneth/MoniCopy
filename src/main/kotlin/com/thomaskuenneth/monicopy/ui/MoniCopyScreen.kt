@@ -20,6 +20,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -102,7 +103,7 @@ fun MoniCopyScreen(
                         }
 
                         ActionBarState.InProgress -> {
-                            OutlinedButton(onClick = viewModel::cancelOperation) {
+                            OutlinedButton(onClick = viewModel::cancelOperation, shapes = ButtonDefaults.shapes()) {
                                 Text(stringResource(Res.string.cancel))
                             }
                             PrimaryActionButton(
@@ -134,6 +135,7 @@ private fun PrimaryActionButton(
 ) {
     Button(
         onClick = onClick,
+        shapes = ButtonDefaults.shapes(),
         enabled = validation.isActionButtonEnabled(copyState),
     ) {
         AnimatedContent(
