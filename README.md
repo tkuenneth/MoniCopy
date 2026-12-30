@@ -9,6 +9,21 @@
 
 MoniCopy only copies new and changed files.
 
+You can download native installers for macOS and Windows from the [Releases](https://github.com/tkuenneth/monicopy/releases/latest) section.
+
+Some Windows 11 PCs block the installer, because a security feature called Smart App Control is turned on. You can still install MoniCopy:
+
+1. Install Java 21 or newer, for example from [Adoptium](https://adoptium.net).
+2. Open PowerShell from the Start menu, paste this line and press Enter:
+
+   ```
+   irm https://raw.githubusercontent.com/tkuenneth/monicopy/main/install.ps1 | iex
+   ```
+
+3. Start MoniCopy from the Start menu or the desktop.
+
+To update MoniCopy later, paste the line again. To remove it, delete the folder `%LOCALAPPDATA%\Programs\MoniCopy`, the Start menu entry and the desktop icon.
+
 <img src="./screenshots/MoniCopy-animated.gif" alt="MoniCopy on macOS — choosing source and destination, ignored directories, finding files to copy, copying, deleting orphaned files, finished" width="600" />
 
 ### Known limitations

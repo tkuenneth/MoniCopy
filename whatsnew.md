@@ -1,8 +1,3 @@
-- Fixed: in rare cases, deleting orphaned files removed too much
-- Fixed: in rare cases, files were copied to the target of a link. Links in the destination are now replaced
-- Fixed: copying from a whole drive or from a linked folder
-- Fixed: Pause and Cancel in rare cases
-- Files and folders that cannot be read are listed as issues
-- Ignored folders stay in the list while their drive is not connected
-- Better support for screen readers
-- Updated libraries and tools
+- Choosing folders now uses the system's own dialog
+- UI refinements
+- On Windows, MoniCopy can now also be installed by pasting one line into PowerShell (see the README)

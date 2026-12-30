@@ -71,6 +71,14 @@ jobs:
         with:
           path: ./monicopy_windows.zip
           name: monicopy_windows.zip
+      - name: Run createReleaseDistributable with Gradle Wrapper
+        run: ./gradlew createReleaseDistributable
+      - run: Compress-Archive -Path ./build/compose/binaries/main-release/app/MoniCopy -Destination ./monicopy_windows_portable.zip
+      - name: Upload portable asset
+        uses: actions/upload-artifact@v7
+        with:
+          path: ./monicopy_windows_portable.zip
+          name: monicopy_windows_portable.zip
 
   create-macos-installer:
     runs-on: macos-latest
@@ -163,13 +171,17 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: monicopy_windows.zip
+      - name: Download portable app
+        uses: actions/download-artifact@v8
+        with:
+          name: monicopy_windows_portable.zip
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve-version.outputs.tag }}
           VERSION: ${{ needs.resolve-version.outputs.version }}
         run: |
-          gh release create "$TAG" monicopy_windows.zip monicopy_macos.zip \
+          gh release create "$TAG" monicopy_windows.zip monicopy_windows_portable.zip monicopy_macos.zip \
             --title "MoniCopy $VERSION" \
             --notes-file whatsnew.md \
             --target "$GITHUB_SHA"

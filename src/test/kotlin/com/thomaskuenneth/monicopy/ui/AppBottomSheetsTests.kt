@@ -141,7 +141,7 @@ val AppBottomSheetsTests by testSuite(compartment = { TestCompartment.RealTime }
     test("in a small window the last release note can be scrolled into view") {
         val last = releaseNotes().last()
 
-        runDesktopComposeUiTest(SMALL_WINDOW_WIDTH, SMALL_WINDOW_HEIGHT) {
+        runDesktopComposeUiTest(SMALL_WINDOW_WIDTH, HEADING_ONLY_WINDOW_HEIGHT) {
             showSheets { showWhatsNew() }
             waitUntilAtLeastOneExists(hasText(last), TIMEOUT_MILLIS)
             onNodeWithText(last).assertIsNotDisplayed()
@@ -186,6 +186,7 @@ private fun releaseNotes(): List<String> =
 private const val NEW_VERSION = 2L
 private const val SMALL_WINDOW_WIDTH = 400
 private const val SMALL_WINDOW_HEIGHT = 240
+private const val HEADING_ONLY_WINDOW_HEIGHT = 140
 private const val BARELY_VISIBLE = 0.1f
 private const val CLEARLY_VISIBLE = 0.3f
 private const val TIMEOUT_MILLIS = 5_000L
