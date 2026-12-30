@@ -7,8 +7,6 @@
 - Decide if you want to keep orphans (files that were once there, but no longer are)
 - Click **Start**
 
-MoniCopy only copies new and changed files.
-
 You can download native installers for macOS and Windows from the [Releases](https://github.com/tkuenneth/monicopy/releases/latest) section.
 
 Some Windows 11 PCs block the installer, because a security feature called Smart App Control is turned on. You can still install MoniCopy:
