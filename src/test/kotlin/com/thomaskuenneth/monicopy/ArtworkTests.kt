@@ -30,6 +30,12 @@ val ArtworkTests by testSuite {
             assertWritesCommittedFiles(directory, "artwork/app_icon.svg", ".idea/icon.svg")
         }
 
+        test("the cover script draws the committed article cover byte for byte") { directory ->
+            runScript("articles/render_cover_20261230.py", directory, "--drawing-only")
+
+            assertWritesCommittedFiles(directory, "articles/cover_20261230.svg")
+        }
+
         if (File(INKSCAPE).exists()) {
             test("the icon script makes the committed icons from the drawing byte for byte") { directory ->
                 runScript(ICON_SCRIPT, directory)

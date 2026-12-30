@@ -35,4 +35,5 @@ To update MoniCopy later, paste the line again. To remove it, delete the folder 
 - Regenerate the app icon (macOS, needs Inkscape and ImageMagick): `python3 artwork/render_app_icon.py`
 - Regenerate the GitHub social media preview (needs librsvg and ImageMagick): `python3 artwork/render_github_preview.py`
 - Regenerate the DMG background (needs librsvg and ImageMagick): `python3 artwork/render_dmg_background.py`
+- Regenerate the article cover (needs ImageMagick): `python3 articles/render_cover_20261230.py`
 - Update the README screenshots and the animated GIF (macOS, needs screen recording and accessibility permission for the terminal): `scripts/capture-screenshots.sh`

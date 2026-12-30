@@ -124,6 +124,7 @@ aboutLibraries {
 tasks.withType<Test>().configureEach {
     maxHeapSize = "1g"
     inputs.dir("artwork").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files("articles/render_cover_20261230.py", "articles/cover_20261230.svg").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(".idea/icon.svg").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
